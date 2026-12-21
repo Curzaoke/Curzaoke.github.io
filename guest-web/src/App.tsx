@@ -7,7 +7,9 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
-  Radio,
+  Lock,
+  Loader2,
+  ArrowRight,
 } from 'lucide-react';
 import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
@@ -19,12 +21,18 @@ import {
   getGigIdFromUrl,
   getOrCreateGuestUid,
   submitSongRequest,
+  verifyGigPin,
 } from './lib/api';
 import { RequestModal } from './components/RequestModal';
 import { MissingRequest } from './components/MissingRequest';
 import { MyRequests } from './components/MyRequests';
 
 type Tab = 'library' | 'new' | 'mine';
+
+function readPinFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('pin')?.trim() ?? '';
+}
 
 export const App: React.FC = () => {
   const gigId = useMemo(() => getGigIdFromUrl(), []);
@@ -47,6 +55,13 @@ export const App: React.FC = () => {
   const [myRequests, setMyRequests] = useState<SongRequestDoc[]>([]);
   const [toast, setToast] = useState('');
 
+  // VIP PIN Gate state
+  const [pinVerified, setPinVerified] = useState(false);
+  const [pinChecking, setPinChecking] = useState(true);
+  const [pinGateInput, setPinGateInput] = useState('');
+  const [pinGateError, setPinGateError] = useState('');
+  const [savedPin, setSavedPin] = useState(() => sessionStorage.getItem('kd_gig_pin') ?? '');
+
   // Modal state
   const [selectedTrack, setSelectedTrack] = useState<PublicTrack | null>(null);
   const [customDraft, setCustomDraft] = useState<{
@@ -59,7 +74,6 @@ export const App: React.FC = () => {
   const [savedSingerName, setSavedSingerName] = useState(
     () => localStorage.getItem('kd_singer_name') ?? ''
   );
-  const [savedPin, setSavedPin] = useState(() => sessionStorage.getItem('kd_gig_pin') ?? '');
 
   // Load songbook catalog (KV live catalog with static fallback)
   useEffect(() => {
@@ -94,8 +108,40 @@ export const App: React.FC = () => {
       setGig(g);
       if (g.djName) setDjName(g.djName);
       setMyRequests(reqs);
+
+      if (!g.pinRequired) {
+        setPinVerified(true);
+        setPinChecking(false);
+        return;
+      }
+
+      // Check URL ?pin=XXXX (embedded in venue QR code!) or sessionStorage PIN
+      const urlPin = readPinFromUrl();
+      const candidatePin = urlPin || sessionStorage.getItem('kd_gig_pin') || '';
+      if (candidatePin) {
+        const ok = await verifyGigPin(gigId, candidatePin);
+        if (ok) {
+          sessionStorage.setItem('kd_gig_pin', candidatePin);
+          setSavedPin(candidatePin);
+          setPinVerified(true);
+          // Strip ?pin= from address bar cleanly so screenshots don't expose it unnecessarily
+          if (urlPin) {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.searchParams.delete('pin');
+            window.history.replaceState({}, '', cleanUrl.toString());
+          }
+        } else {
+          sessionStorage.removeItem('kd_gig_pin');
+          setSavedPin('');
+          setPinVerified(false);
+        }
+      } else {
+        setPinVerified(false);
+      }
+      setPinChecking(false);
     } catch {
       setApiOnline(false);
+      setPinChecking(false);
     }
   }, [gigId, guestUid]);
 
@@ -106,9 +152,32 @@ export const App: React.FC = () => {
       if (document.visibilityState === 'visible') {
         refreshLiveState();
       }
-    }, 4500);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [refreshLiveState]);
+
+  const handlePinGateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = pinGateInput.trim();
+    if (!code) return;
+    setPinGateError('');
+    setPinChecking(true);
+    try {
+      const ok = await verifyGigPin(gigId, code);
+      if (ok) {
+        sessionStorage.setItem('kd_gig_pin', code);
+        setSavedPin(code);
+        setPinVerified(true);
+        setPinGateInput('');
+      } else {
+        setPinGateError('Incorrect Gig PIN — check the karaoke screen or ask the DJ!');
+      }
+    } catch {
+      setPinGateError('Could not verify PIN right now. Please try again.');
+    } finally {
+      setPinChecking(false);
+    }
+  };
 
   const searchIndex = useMemo(() => buildSearchIndex(tracks), [tracks]);
   const filteredTracks = useMemo(
@@ -139,14 +208,16 @@ export const App: React.FC = () => {
   }) => {
     localStorage.setItem('kd_singer_name', payload.singerName);
     setSavedSingerName(payload.singerName);
-    if (payload.pin) {
-      sessionStorage.setItem('kd_gig_pin', payload.pin);
-      setSavedPin(payload.pin);
+    const effectivePin = payload.pin || savedPin;
+    if (effectivePin) {
+      sessionStorage.setItem('kd_gig_pin', effectivePin);
+      setSavedPin(effectivePin);
     }
 
     const created = await submitSongRequest(gigId, {
       guestUid,
       ...payload,
+      pin: effectivePin,
     });
     setMyRequests((prev) => [created, ...prev]);
     showToast(`Sent "${payload.songTitle}" to the DJ for approval!`);
@@ -162,6 +233,65 @@ export const App: React.FC = () => {
   const activePendingOrApproved = myRequests.filter(
     (r) => r.status === 'pending' || r.status === 'approved' || r.status === 'playing'
   ).length;
+
+  // VIP Venue PIN Gate Screen (blocks non-venue visitors when DJ enables Gig PIN!)
+  if (pinRequired && !pinVerified) {
+    return (
+      <div className="pin-gate-shell">
+        <div className="pin-gate-card">
+          <div className="hero-glow" aria-hidden="true" />
+          <div className="pin-gate-inner">
+            <div className="logo-ring" style={{ margin: '0 auto 14px' }}>
+              <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+            </div>
+            <div className="brand-kicker">THE CURZAOKE COLLECTION</div>
+            <h1 className="brand-title" style={{ fontSize: '1.8rem' }}>
+              {djName}
+            </h1>
+            <div className="brand-tagline">everybody&apos;s a star</div>
+
+            <div className="pin-gate-divider" />
+
+            <div className="pin-gate-prompt">
+              <Lock size={16} className="text-gold" />
+              <span>Enter Tonight&apos;s Venue PIN</span>
+            </div>
+            <p className="muted-text" style={{ marginBottom: 16 }}>
+              Look at the karaoke screen for tonight&apos;s PIN or scan the live QR code at the
+              venue to unlock instant song requests.
+            </p>
+
+            <form onSubmit={handlePinGateSubmit} className="stack-md">
+              <input
+                type="text"
+                inputMode="numeric"
+                className="pin-code-input"
+                placeholder="• • • •"
+                value={pinGateInput}
+                onChange={(e) => setPinGateInput(e.target.value)}
+                maxLength={12}
+                autoFocus
+              />
+              {pinGateError ? <div className="alert-banner alert-red">{pinGateError}</div> : null}
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                disabled={pinChecking || !pinGateInput.trim()}
+              >
+                {pinChecking ? (
+                  <Loader2 size={16} className="spin" />
+                ) : (
+                  <>
+                    Unlock Songbook <ArrowRight size={16} />
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -257,7 +387,7 @@ export const App: React.FC = () => {
             </div>
 
             {catalogLoading ? (
-              <div className="empty-state">Loading DJ songbook…</div>
+              <div className="empty-state">Loading Curzaoke Collection…</div>
             ) : catalogError ? (
               <div className="alert-banner alert-red">Could not load songbook: {catalogError}</div>
             ) : filteredTracks.length === 0 ? (
@@ -265,8 +395,8 @@ export const App: React.FC = () => {
                 <Sparkles size={34} className="text-amber" />
                 <h3>Not in the songbook yet!</h3>
                 <p className="muted-text">
-                  No match for &ldquo;{query}&rdquo;. You can still request it and find a karaoke
-                  version on YouTube for the DJ.
+                  No match for &ldquo;{query}&rdquo;. You can still search &amp; preview a karaoke
+                  version on YouTube for the DJ!
                 </p>
                 <button
                   type="button"
@@ -361,7 +491,7 @@ export const App: React.FC = () => {
       <RequestModal
         track={selectedTrack}
         customDraft={customDraft}
-        pinRequired={pinRequired}
+        pinRequired={pinRequired && !pinVerified}
         acceptingRequests={acceptingRequests}
         initialSingerName={savedSingerName}
         initialPin={savedPin}

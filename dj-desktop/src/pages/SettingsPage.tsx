@@ -36,6 +36,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
   const [autoSyncFolders, setAutoSyncFolders] = useState(settings.autoSyncFolders);
   const [minimizeToTray, setMinimizeToTray] = useState(settings.minimizeToTray);
+  const [vdjDocsDir, setVdjDocsDir] = useState(settings.vdjDocsDir);
+  const [vdjNetworkUrl, setVdjNetworkUrl] = useState(settings.vdjNetworkUrl || 'http://127.0.0.1:80');
+  const [vdjTestStatus, setVdjTestStatus] = useState('');
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,6 +52,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       playNotificationSound,
       autoSyncFolders,
       minimizeToTray,
+      vdjDocsDir: vdjDocsDir.trim(),
+      vdjNetworkUrl: vdjNetworkUrl.trim(),
     });
 
     if (djKeyInput.trim()) {
@@ -199,6 +204,64 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 Pin this folder in Virtual DJ&apos;s browser so newly sourced tracks appear
                 instantly.
               </span>
+            </label>
+
+            <label className="field">
+              <span>VirtualDJ Data Folder (Leave blank for default Documents\VirtualDJ)</span>
+              <div className="inline-form">
+                <input
+                  type="text"
+                  value={vdjDocsDir}
+                  onChange={(e) => setVdjDocsDir(e.target.value)}
+                  placeholder="Default: Documents\VirtualDJ"
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    const d = await window.karaokeApi.pickFolder();
+                    if (d) setVdjDocsDir(d);
+                  }}
+                >
+                  <FolderOpen size={14} /> Browse
+                </button>
+              </div>
+              <span className="muted-xs">
+                Used for automatic <code>Curzaoke Live Queue.m3u</code> (#EXTVDJ singer queue) and
+                VirtualDJ Video Overlay PNGs.
+              </span>
+            </label>
+
+            <label className="field">
+              <span>VirtualDJ Network Control URL (Optional 1-Click Send)</span>
+              <div className="inline-form">
+                <input
+                  type="url"
+                  value={vdjNetworkUrl}
+                  onChange={(e) => setVdjNetworkUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:80"
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    setVdjTestStatus('Testing…');
+                    try {
+                      const res = await window.karaokeApi.testVdjConnection(vdjNetworkUrl);
+                      setVdjTestStatus(`Connected to VirtualDJ (${res.version})!`);
+                    } catch (err) {
+                      setVdjTestStatus(
+                        `Not connected (enable Settings → Extensions → Network Control in VirtualDJ): ${
+                          err instanceof Error ? err.message : 'Failed'
+                        }`
+                      );
+                    }
+                  }}
+                >
+                  Test VDJ
+                </button>
+              </div>
+              {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
             </label>
 
             <label className="field">

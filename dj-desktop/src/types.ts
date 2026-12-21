@@ -17,7 +17,18 @@ export interface DjSettings {
   playNotificationSound: boolean;
   autoSyncFolders: boolean;
   minimizeToTray: boolean;
+  includePinInQr: boolean;
+  vdjDocsDir: string;
+  vdjNetworkUrl: string;
   hasDjAdminKey?: boolean;
+}
+
+export interface VdjQueueTrack {
+  id: string;
+  singerName: string;
+  artist: string;
+  songTitle: string;
+  filePath: string;
 }
 
 export interface AutoSyncEvent {
@@ -97,6 +108,27 @@ export interface KaraokeDesktopApi {
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
   onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;
+  startDragVdjTrack: (item: VdjQueueTrack) => void;
+  syncVdjPlaylist: (queue: VdjQueueTrack[]) => Promise<{ playlistPath: string; count: number }>;
+  testVdjConnection: (customUrl?: string) => Promise<{ ok: boolean; version: string }>;
+  sendTrackToVdj: (item: VdjQueueTrack) => Promise<{ ok: boolean; responseText: string }>;
+  getDefaultVdjDir: () => Promise<string>;
+  exportVdjQrOverlays: (payload: {
+    djName: string;
+    guestUrlDisplay: string;
+    qrDataUrl: string;
+    pin: string;
+    pinRequired: boolean;
+  }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
+  toggleTvOverlay: (payload: {
+    open?: boolean;
+    djName: string;
+    guestUrlDisplay: string;
+    qrDataUrl: string;
+    pin: string;
+    pinRequired: boolean;
+    upNext?: string;
+  }) => Promise<{ open: boolean; onSecondaryDisplay?: boolean }>;
   revealFile: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   copyText: (text: string) => Promise<void>;

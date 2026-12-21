@@ -216,6 +216,60 @@ export const App: React.FC = () => {
     [resolvedRequests, sourcingRequestId]
   );
 
+  // Automatically keep Documents\VirtualDJ\Playlists\Curzaoke Live Queue.m3u synced with Singer Names!
+  useEffect(() => {
+    const readyItems = activeQueue
+      .filter((r) => Boolean(r.localFilePath))
+      .map((r) => ({
+        id: r.id,
+        singerName: r.singerName,
+        artist: r.artist,
+        songTitle: r.songTitle,
+        filePath: r.localFilePath!,
+      }));
+    window.karaokeApi.syncVdjPlaylist(readyItems).catch(() => {});
+  }, [activeQueue]);
+
+  const handleSyncVdjPlaylist = async () => {
+    const readyItems = activeQueue
+      .filter((r) => Boolean(r.localFilePath))
+      .map((r) => ({
+        id: r.id,
+        singerName: r.singerName,
+        artist: r.artist,
+        songTitle: r.songTitle,
+        filePath: r.localFilePath!,
+      }));
+    const res = await window.karaokeApi.syncVdjPlaylist(readyItems);
+    notify(`Synced ${res.count} singer track(s) to VirtualDJ → Curzaoke Live Queue.m3u!`);
+  };
+
+  const handleSendToVdj = async (req: ResolvedRequest) => {
+    if (!req.localFilePath) return;
+    try {
+      await window.karaokeApi.sendTrackToVdj({
+        id: req.id,
+        singerName: req.singerName,
+        artist: req.artist,
+        songTitle: req.songTitle,
+        filePath: req.localFilePath,
+      });
+      notify(`Sent "${req.songTitle}" (${req.singerName}) straight to VirtualDJ!`);
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? `${err.message} — or drag the green "Drag to VDJ Karaoke" pill straight into VirtualDJ!`
+          : 'Could not reach VirtualDJ Network Control.'
+      );
+    }
+  };
+
+  const upNextLabel = useMemo(() => {
+    const next = activeQueue[0];
+    if (!next) return '';
+    return `${next.singerName} — ${next.songTitle}`;
+  }, [activeQueue]);
+
   const handleSaveSettings = async (partial: Partial<DjSettings>) => {
     const updated = await window.karaokeApi.saveSettings(partial);
     setSettings(updated);
@@ -511,6 +565,8 @@ export const App: React.FC = () => {
               onSetStatus={(req, status) => mutateRequest(req, { status })}
               onDelete={handleDeleteRequest}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
+              onSyncVdjPlaylist={handleSyncVdjPlaylist}
+              onSendToVdj={handleSendToVdj}
               onNotify={notify}
             />
           ) : null}
@@ -534,7 +590,9 @@ export const App: React.FC = () => {
               settings={settings}
               gig={gig}
               currentPin={currentPin}
+              upNextLabel={upNextLabel}
               isConnected={cloudConnected}
+              onSaveSettings={handleSaveSettings}
               onUpdateGigControls={handleUpdateGigControls}
               onNotify={notify}
             />

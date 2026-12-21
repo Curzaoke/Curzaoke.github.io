@@ -934,3 +934,101 @@ body {
     transform: rotate(360deg);
   }
 }
+
+/* VIP Venue PIN Gate */
+.pin-gate-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px 14px;
+}
+
+.pin-gate-card {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  border-radius: 26px;
+  padding: 28px 22px 24px;
+  background: linear-gradient(155deg, rgba(17, 27, 54, 0.94), rgba(7, 11, 24, 0.96));
+  border: 1px solid rgba(229, 193, 88, 0.34);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  text-align: center;
+  animation: modalRise 0.3s cubic-bezier(0.18, 0.9, 0.22, 1);
+}
+
+.pin-gate-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pin-gate-divider {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(229, 193, 88, 0.35), transparent);
+  margin: 18px 0 16px;
+}
+
+.pin-gate-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.pin-code-input {
+  width: 100%;
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(229, 193, 88, 0.35);
+  background: rgba(8, 13, 28, 0.92);
+  color: #f8e396;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pin-code-input:focus {
+  border-color: rgba(229, 193, 88, 0.8);
+  box-shadow: 0 0 0 4px rgba(212, 175, 55, 0.18);
+}
+
+/* Inline YouTube Karaoke Preview */
+.yt-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.yt-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.yt-preview-box {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(229, 193, 88, 0.32);
+  background: #000;
+  aspect-ratio: 16 / 9;
+  animation: fadeSlideUp 0.2s ease;
+}
+
+.yt-preview-box iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}

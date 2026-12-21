@@ -21,6 +21,9 @@ export interface DjSettings {
   playNotificationSound: boolean;
   autoSyncFolders: boolean;
   minimizeToTray: boolean;
+  includePinInQr: boolean;
+  vdjDocsDir: string;
+  vdjNetworkUrl: string;
   hasDjAdminKey?: boolean;
 }
 
@@ -41,6 +44,9 @@ const DEFAULT_SETTINGS: DjSettings = {
   playNotificationSound: true,
   autoSyncFolders: true,
   minimizeToTray: true,
+  includePinInQr: true,
+  vdjDocsDir: '',
+  vdjNetworkUrl: 'http://127.0.0.1:80',
 };
 
 function getSettingsPath(): string {

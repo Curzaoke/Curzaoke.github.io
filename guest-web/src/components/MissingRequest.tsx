@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { Search, Youtube, ExternalLink, Sparkles, Loader2, Music2 } from 'lucide-react';
+import {
+  Search,
+  Youtube,
+  ExternalLink,
+  Sparkles,
+  Loader2,
+  Music2,
+  Play,
+  Square,
+} from 'lucide-react';
 import type { YouTubeSearchResult } from '@karaoke-desk/shared';
 import { searchYouTubeViaRelay } from '../lib/api';
 
@@ -29,6 +38,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
+  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
 
   const [manualArtist, setManualArtist] = useState('');
   const [manualTitle, setManualTitle] = useState(initialQuery);
@@ -39,6 +49,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
     if (!ytQuery.trim()) return;
     setSearching(true);
     setSearchError('');
+    setPreviewVideoId(null);
     try {
       const matches = await searchYouTubeViaRelay(gigId, guestUid, ytQuery.trim());
       setResults(matches);
@@ -53,7 +64,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   };
 
   const handleSelectYouTubeResult = (item: YouTubeSearchResult) => {
-    // Best-effort split "Artist - Title Karaoke" for cleaner DJ view
+    setPreviewVideoId(null);
     const cleaned = item.title
       .replace(/\(?\b(karaoke|with lyrics|instrumental|hd|hq|official)\b\)?/gi, '')
       .replace(/\[[^\]]*\]/g, '')
@@ -95,7 +106,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
         <div className="card-header">
           <div className="card-title-icon">
             <Youtube size={18} className="text-rose" />
-            <h2>Find a Karaoke Track on YouTube</h2>
+            <h2>Find &amp; Preview Karaoke on YouTube</h2>
           </div>
           <span className={`pill ${relayOnline ? 'pill-green' : 'pill-muted'}`}>
             {relayOnline ? 'Live Search Online' : 'Manual Mode'}
@@ -103,8 +114,9 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
         </div>
 
         <p className="muted-text">
-          Can&apos;t see your song in the DJ&apos;s songbook? Search for a karaoke version so the DJ can
-          source it quickly!
+          Can&apos;t see your song in the Curzaoke Collection? Search below, tap{' '}
+          <strong>Preview</strong> to listen for a few seconds and make sure it&apos;s the right
+          track, then tap <strong>Request</strong>!
         </p>
 
         {relayOnline ? (
@@ -133,40 +145,71 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
 
             {results.length > 0 ? (
               <div className="yt-results">
-                {results.map((item) => (
-                  <div key={item.videoId} className="yt-card">
-                    {item.thumbnail ? (
-                      <img src={item.thumbnail} alt="" className="yt-thumb" loading="lazy" />
-                    ) : (
-                      <div className="yt-thumb yt-thumb-placeholder">
-                        <Music2 size={20} />
+                {results.map((item) => {
+                  const isPreviewing = previewVideoId === item.videoId;
+                  return (
+                    <div key={item.videoId} className="yt-card-wrap">
+                      <div className="yt-card">
+                        {item.thumbnail ? (
+                          <img src={item.thumbnail} alt="" className="yt-thumb" loading="lazy" />
+                        ) : (
+                          <div className="yt-thumb yt-thumb-placeholder">
+                            <Music2 size={20} />
+                          </div>
+                        )}
+                        <div className="yt-info">
+                          <div className="yt-title">{item.title}</div>
+                          <div className="yt-meta">
+                            <span>{item.channel}</span>
+                            {item.duration ? <span>• {item.duration}</span> : null}
+                          </div>
+                        </div>
+                        <div className="yt-btn-group">
+                          <button
+                            type="button"
+                            className={`btn btn-xs ${isPreviewing ? 'btn-secondary' : 'btn-ghost'}`}
+                            onClick={() =>
+                              setPreviewVideoId(isPreviewing ? null : item.videoId)
+                            }
+                            title="Listen to a quick preview"
+                          >
+                            {isPreviewing ? <Square size={12} /> : <Play size={12} />}
+                            {isPreviewing ? 'Stop' : 'Preview'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => handleSelectYouTubeResult(item)}
+                            disabled={!acceptingRequests}
+                          >
+                            Request
+                          </button>
+                        </div>
                       </div>
-                    )}
-                    <div className="yt-info">
-                      <div className="yt-title">{item.title}</div>
-                      <div className="yt-meta">
-                        <span>{item.channel}</span>
-                        {item.duration ? <span>• {item.duration}</span> : null}
-                      </div>
+
+                      {isPreviewing ? (
+                        <div className="yt-preview-box">
+                          <iframe
+                            src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                              item.videoId
+                            )}?autoplay=1&start=20&rel=0&modestbranding=1`}
+                            title={`Preview: ${item.title}`}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                          />
+                        </div>
+                      ) : null}
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => handleSelectYouTubeResult(item)}
-                      disabled={!acceptingRequests}
-                    >
-                      Request
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
           </>
         ) : (
           <div className="relay-offline-box">
             <span>
-              Live in-app YouTube search activates automatically while the DJ&apos;s laptop is connected.
-              You can still search YouTube or type your request below!
+              Live in-app YouTube search activates automatically while the DJ&apos;s laptop is
+              connected. You can still search YouTube or type your request below!
             </span>
             <button type="button" className="btn btn-secondary btn-sm" onClick={openExternalYouTube}>
               <ExternalLink size={14} /> Search YouTube

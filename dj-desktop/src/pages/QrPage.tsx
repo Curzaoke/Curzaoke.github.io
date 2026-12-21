@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy, Download, Printer, Radio, Lock, Wifi } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  Printer,
+  Radio,
+  Lock,
+  Wifi,
+  Tv,
+  ImageDown,
+  Dices,
+  CheckCircle2,
+} from 'lucide-react';
 import type { GigPublicDoc } from '@karaoke-desk/shared';
 import type { DjSettings } from '../types';
 
@@ -8,7 +19,9 @@ interface QrPageProps {
   settings: DjSettings;
   gig: GigPublicDoc | null;
   currentPin: string;
+  upNextLabel: string;
   isConnected: boolean;
+  onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
   onUpdateGigControls: (updates: {
     acceptingRequests?: boolean;
     pinRequired?: boolean;
@@ -23,50 +36,170 @@ export const QrPage: React.FC<QrPageProps> = ({
   settings,
   gig,
   currentPin,
+  upNextLabel,
   isConnected,
+  onSaveSettings,
   onUpdateGigControls,
   onNotify,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [venueName, setVenueName] = useState(gig?.venueName ?? settings.venueName);
-  const [pinInput, setPinInput] = useState(currentPin);
+  const [pinInput, setPinInput] = useState(currentPin || '4829');
   const [saving, setSaving] = useState(false);
+  const [tvOpen, setTvOpen] = useState(false);
+  const [exportingVdj, setExportingVdj] = useState(false);
 
   useEffect(() => {
     setVenueName(gig?.venueName ?? settings.venueName);
   }, [gig?.venueName, settings.venueName]);
 
   useEffect(() => {
-    setPinInput(currentPin);
+    if (currentPin) setPinInput(currentPin);
   }, [currentPin]);
 
-  const guestUrl = (() => {
-    const base = (settings.guestPublicUrl || settings.cloudAppUrl).trim().replace(/\/+$/, '');
-    if (!base) return '';
-    if (!settings.gigId || settings.gigId === 'main') return base;
-    const sep = base.includes('?') ? '&' : '?';
-    return `${base}${sep}gig=${encodeURIComponent(settings.gigId)}`;
+  const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
+    .trim()
+    .replace(/\/+$/, '');
+
+  const activePin = (currentPin || pinInput).trim();
+  const embedPin = Boolean(settings.includePinInQr && gig?.pinRequired && activePin);
+
+  const qrTargetUrl = (() => {
+    if (!baseGuestUrl) return '';
+    const params = new URLSearchParams();
+    if (settings.gigId && settings.gigId !== 'main') {
+      params.set('gig', settings.gigId);
+    }
+    if (embedPin) {
+      params.set('pin', activePin);
+    }
+    const qs = params.toString();
+    return qs ? `${baseGuestUrl}?${qs}` : baseGuestUrl;
   })();
 
   useEffect(() => {
-    if (!guestUrl) {
+    if (!qrTargetUrl) {
       setQrDataUrl('');
       return;
     }
-    QRCode.toDataURL(guestUrl, {
-      width: 420,
+    QRCode.toDataURL(qrTargetUrl, {
+      width: 480,
       margin: 2,
-      color: { dark: '#0b0d14', light: '#ffffff' },
+      color: { dark: '#050814', light: '#ffffff' },
     })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(''));
-  }, [guestUrl]);
+  }, [qrTargetUrl]);
+
+  // Keep live 2nd-screen TV overlay refreshed when QR, PIN, or Up Next changes
+  useEffect(() => {
+    if (!tvOpen || !qrDataUrl) return;
+    window.karaokeApi
+      .toggleTvOverlay({
+        open: true,
+        djName: settings.djName,
+        guestUrlDisplay: baseGuestUrl,
+        qrDataUrl,
+        pin: activePin,
+        pinRequired: Boolean(gig?.pinRequired),
+        upNext: upNextLabel,
+      })
+      .catch(() => {});
+  }, [tvOpen, qrDataUrl, activePin, gig?.pinRequired, upNextLabel, settings.djName, baseGuestUrl]);
+
+  const generateRandomPin = () => {
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    setPinInput(code);
+    return code;
+  };
+
+  const handleTogglePinGate = async () => {
+    setSaving(true);
+    try {
+      const nextRequired = !gig?.pinRequired;
+      const pinToUse = pinInput.trim() || generateRandomPin();
+      setPinInput(pinToUse);
+      await onUpdateGigControls({
+        pinRequired: nextRequired,
+        pin: pinToUse,
+      });
+      onNotify(
+        nextRequired
+          ? `Venue PIN Gate ENABLED (PIN: ${pinToUse}). QR code updated!`
+          : 'Venue PIN Gate turned OFF (open access).'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update PIN.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePinAndActivate = async () => {
+    const clean = pinInput.trim();
+    if (!clean) {
+      onNotify('Enter a PIN (e.g. 4829) or click Random.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onUpdateGigControls({ pin: clean, pinRequired: true });
+      onNotify(`Saved & activated Venue PIN: ${clean}. QR code now matches!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save PIN.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleTvOverlay = async () => {
+    if (!qrDataUrl) return;
+    const res = await window.karaokeApi.toggleTvOverlay({
+      open: !tvOpen,
+      djName: settings.djName,
+      guestUrlDisplay: baseGuestUrl,
+      qrDataUrl,
+      pin: activePin,
+      pinRequired: Boolean(gig?.pinRequired),
+      upNext: upNextLabel,
+    });
+    setTvOpen(res.open);
+    if (res.open) {
+      onNotify(
+        res.onSecondaryDisplay
+          ? 'Live QR Overlay opened on your 2nd Screen (TV/Projector)! Drag it to any corner.'
+          : 'Live QR Overlay opened (no 2nd display detected—drag it onto your karaoke screen).'
+      );
+    }
+  };
+
+  const handleExportVdjOverlays = async () => {
+    if (!qrDataUrl) return;
+    setExportingVdj(true);
+    try {
+      const res = await window.karaokeApi.exportVdjQrOverlays({
+        djName: settings.djName,
+        guestUrlDisplay: baseGuestUrl,
+        qrDataUrl,
+        pin: activePin,
+        pinRequired: Boolean(gig?.pinRequired),
+      });
+      onNotify(
+        'Exported Curzaoke-QR-Corner.png & Curzaoke-QR-Screen-1080p.png into Documents\\VirtualDJ\\Curzaoke Overlay!'
+      );
+      await window.karaokeApi.revealFile(res.cornerPath);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setExportingVdj(false);
+    }
+  };
 
   const handleDownloadPng = () => {
     if (!qrDataUrl) return;
     const a = document.createElement('a');
     a.href = qrDataUrl;
-    a.download = `karaoke-qr-${settings.gigId || 'main'}.png`;
+    a.download = `curzaoke-qr-${embedPin ? activePin : 'open'}.png`;
     a.click();
   };
 
@@ -75,24 +208,24 @@ export const QrPage: React.FC<QrPageProps> = ({
     const win = window.open('', '_blank', 'width=640,height=860');
     if (!win) return;
     const pinBlock =
-      gig?.pinRequired && pinInput
-        ? `<div style="margin-top:16px;font-size:24px;font-weight:800;letter-spacing:4px;color:#b88b1e;">GIG PIN: ${pinInput}</div>`
+      gig?.pinRequired && activePin
+        ? `<div style="margin-top:16px;font-size:26px;font-weight:900;letter-spacing:4px;color:#070a14;background:linear-gradient(135deg,#f3dc85,#c69523);display:inline-block;padding:6px 24px;border-radius:999px;">VENUE PIN: ${activePin}</div>`
         : '';
     const logoUrl = new URL('./curzaoke-gold.jpg', window.location.href).href;
     win.document.write(`
       <!doctype html>
       <html>
         <head><title>${settings.djName} — Karaoke QR Table Card</title></head>
-        <body style="font-family:system-ui,sans-serif;text-align:center;padding:36px;background:#080c18;color:#f7f8fc;">
-          <img src="${logoUrl}" style="width:150px;height:150px;border-radius:24px;border:3px solid #d4af37;margin-bottom:14px;" />
+        <body style="font-family:system-ui,sans-serif;text-align:center;padding:36px;background:#050814;color:#f8fafc;">
+          <img src="${logoUrl}" style="width:148px;height:148px;border-radius:24px;border:3px solid #d4af37;margin-bottom:14px;" />
           <h1 style="font-size:38px;margin:0 0 4px;color:#e5c158;">${settings.djName}</h1>
-          <div style="font-size:18px;font-style:italic;color:#cbd5e1;margin-bottom:20px;">everybody&apos;s a star</div>
-          <p style="font-size:18px;color:#e2e8f0;margin:0 0 24px;">Scan to browse the Curzaoke Collection &amp; request your song!</p>
+          <div style="font-size:18px;font-style:italic;color:#cbd5e1;margin-bottom:18px;">everybody&apos;s a star</div>
+          <p style="font-size:18px;color:#e2e8f0;margin:0 0 22px;">Scan to browse the Curzaoke Collection &amp; request your song!</p>
           <div style="display:inline-block;background:#fff;padding:18px;border-radius:20px;border:4px solid #d4af37;">
             <img src="${qrDataUrl}" style="width:280px;height:280px;display:block;" />
           </div>
-          ${pinBlock}
-          <p style="margin-top:20px;font-size:15px;color:#9aa7c4;">${guestUrl}</p>
+          <div>${pinBlock}</div>
+          <p style="margin-top:18px;font-size:15px;color:#94a3c4;">${baseGuestUrl}</p>
           <script>window.onload = () => window.print();</script>
         </body>
       </html>
@@ -104,59 +237,98 @@ export const QrPage: React.FC<QrPageProps> = ({
     <div className="page-stack">
       <div className="page-header">
         <div>
-          <h1>QR Code &amp; Live Gig Controls</h1>
+          <h1>QR Code, Venue PIN &amp; Karaoke Screen Overlay</h1>
           <p className="muted-sm">
-            Print this permanent QR code for tables/flyers or show it on a screen, and control live
-            requests for tonight&apos;s gig.
+            Display the live QR code (with tonight&apos;s PIN built in!) directly on your VirtualDJ
+            video screen or 2nd TV display.
           </p>
         </div>
       </div>
 
       <div className="two-col">
         <div className="panel qr-panel">
-          <h3>Guest Songbook QR Code</h3>
+          <div className="row-between" style={{ width: '100%', marginBottom: 8 }}>
+            <h3 style={{ margin: 0 }}>Live Venue QR Code</h3>
+            {embedPin ? (
+              <span className="pill pill-green">
+                <CheckCircle2 size={12} /> PIN {activePin} Embedded
+              </span>
+            ) : (
+              <span className="pill pill-muted">Standard Link</span>
+            )}
+          </div>
+
           {qrDataUrl ? (
             <>
               <div className="qr-frame">
                 <img src={qrDataUrl} alt="Guest songbook QR code" />
               </div>
               <div className="mono-path" style={{ textAlign: 'center', marginBottom: 12 }}>
-                {guestUrl}
+                {qrTargetUrl}
               </div>
-              <div className="btn-row wrap" style={{ justifyContent: 'center' }}>
+
+              <div className="btn-row wrap" style={{ justifyContent: 'center', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${tvOpen ? 'btn-danger' : 'btn-primary'}`}
+                  onClick={handleToggleTvOverlay}
+                >
+                  <Tv size={15} />
+                  {tvOpen ? 'Hide 2nd Screen TV Overlay' : 'Float QR on 2nd Screen (TV)'}
+                </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  disabled={exportingVdj}
+                  onClick={handleExportVdjOverlays}
+                  title="Saves Curzaoke-QR-Corner.png (for VirtualDJ Video Logo) & 1080p Slideshow PNG"
+                >
+                  <ImageDown size={15} />
+                  {exportingVdj ? 'Exporting…' : 'Export for VDJ Video Screen'}
+                </button>
+              </div>
+
+              <div className="btn-row wrap" style={{ justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
                   onClick={async () => {
-                    await window.karaokeApi.copyText(guestUrl);
-                    onNotify('Copied guest URL to clipboard.');
+                    await window.karaokeApi.copyText(qrTargetUrl);
+                    onNotify('Copied guest link to clipboard.');
                   }}
                 >
-                  <Copy size={14} /> Copy URL
+                  <Copy size={13} /> Copy Link
                 </button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadPng}>
-                  <Download size={14} /> Download PNG
+                <button type="button" className="btn btn-ghost btn-xs" onClick={handleDownloadPng}>
+                  <Download size={13} /> Save QR PNG
                 </button>
-                <button type="button" className="btn btn-primary btn-sm" onClick={handlePrintCard}>
-                  <Printer size={14} /> Print Table Card
+                <button type="button" className="btn btn-ghost btn-xs" onClick={handlePrintCard}>
+                  <Printer size={13} /> Print Table Card
                 </button>
+              </div>
+
+              <div className="muted-xs" style={{ marginTop: 12, textAlign: 'center', lineHeight: 1.5 }}>
+                <strong>VirtualDJ Screen Tip:</strong> Either click{' '}
+                <strong>Float QR on 2nd Screen (TV)</strong> to hover it right over VirtualDJ&apos;s
+                video output, OR export the PNG once and select{' '}
+                <code>Documents\VirtualDJ\Curzaoke Overlay\Curzaoke-QR-Corner.png</code> in
+                VirtualDJ → <em>Settings → Video → Video Logo</em>!
               </div>
             </>
           ) : (
             <div className="empty-mini">
-              Set your <strong>Cloudflare Guest App URL</strong> in Settings to generate your
-              permanent QR code.
+              Set your <strong>Guest Public URL</strong> in Settings to generate your QR code.
             </div>
           )}
         </div>
 
         <div className="panel stack-md">
-          <h3>Tonight&apos;s Gig Controls</h3>
+          <h3>Tonight&apos;s Gig &amp; PIN Gate Controls</h3>
 
           {!isConnected ? (
             <div className="alert alert-amber">
-              Enter your <strong>Cloudflare App URL &amp; DJ Passkey</strong> in{' '}
-              <strong>Settings</strong> to sync live Gig Controls.
+              Enter your <strong>DJ Passkey</strong> in <strong>Settings</strong> first so changes
+              sync live to <code>{baseGuestUrl || 'your web app'}</code>.
             </div>
           ) : null}
 
@@ -189,11 +361,10 @@ export const QrPage: React.FC<QrPageProps> = ({
             <div>
               <div className="label-inline">
                 <Wifi size={16} className={gig?.relayOnline ? 'text-green' : 'muted-icon'} />
-                <strong>Guest YouTube Search Relay</strong>
+                <strong>Guest YouTube Search &amp; Preview Relay</strong>
               </div>
               <div className="muted-xs">
-                Lets guests search YouTube karaoke tracks inside the web app via your laptop (no API
-                key).
+                Lets guests search &amp; preview YouTube karaoke tracks inside the web app.
               </div>
             </div>
             <button
@@ -218,31 +389,20 @@ export const QrPage: React.FC<QrPageProps> = ({
               <div>
                 <div className="label-inline">
                   <Lock size={15} className="text-amber" />
-                  <strong>Require Gig PIN</strong>
+                  <strong>Venue PIN Gate (Required to Open App)</strong>
                 </div>
                 <div className="muted-xs">
-                  Stops people outside the venue from submitting requests.
+                  Locks the web app behind tonight&apos;s PIN so only people at the venue can open
+                  it.
                 </div>
               </div>
               <button
                 type="button"
                 className={`btn btn-sm ${gig?.pinRequired ? 'btn-primary' : 'btn-secondary'}`}
                 disabled={!isConnected || saving}
-                onClick={async () => {
-                  setSaving(true);
-                  try {
-                    const nextPin = pinInput.trim() || '1234';
-                    setPinInput(nextPin);
-                    await onUpdateGigControls({
-                      pinRequired: !gig?.pinRequired,
-                      pin: nextPin,
-                    });
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
+                onClick={handleTogglePinGate}
               >
-                {gig?.pinRequired ? 'PIN ON' : 'PIN OFF'}
+                {gig?.pinRequired ? `PIN ON (${activePin})` : 'PIN OFF'}
               </button>
             </div>
 
@@ -258,20 +418,30 @@ export const QrPage: React.FC<QrPageProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                disabled={!isConnected || saving}
-                onClick={async () => {
-                  setSaving(true);
-                  try {
-                    await onUpdateGigControls({ pin: pinInput.trim() });
-                    onNotify('Updated Gig PIN.');
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
+                title="Generate random 4-digit PIN"
+                onClick={generateRandomPin}
+                disabled={!isConnected}
               >
-                Save PIN
+                <Dices size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!isConnected || saving}
+                onClick={handleSavePinAndActivate}
+              >
+                Activate PIN
               </button>
             </div>
+
+            <label className="checkbox-row" style={{ marginTop: 10 }}>
+              <input
+                type="checkbox"
+                checked={settings.includePinInQr}
+                onChange={(e) => onSaveSettings({ includePinInQr: e.target.checked })}
+              />
+              <span>Embed tonight&apos;s PIN inside the QR code (auto-unlocks when scanned!)</span>
+            </label>
           </div>
 
           <div className="field">

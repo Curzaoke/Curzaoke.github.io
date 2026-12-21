@@ -244,6 +244,20 @@ export default {
       }
 
       // 2. Public Gig Metadata (GET) & DJ Gig Update (PUT)
+      if (path === '/api/gig/verify-pin' && request.method === 'POST') {
+        const row = await ensureGigRow(env.DB, gigId);
+        if (row.pin_required !== 1) {
+          return jsonResponse({ valid: true, pinRequired: false });
+        }
+        const body = await readJsonBody<{ pin?: string }>(request);
+        const submitted = typeof body.pin === 'string' ? body.pin.trim() : '';
+        const valid =
+          Boolean(submitted) &&
+          Boolean(row.pin) &&
+          (await timingSafeStringEqual(submitted, row.pin));
+        return jsonResponse({ valid, pinRequired: true }, valid ? 200 : 403);
+      }
+
       if (path === '/api/gig') {
         if (request.method === 'GET') {
           const row = await ensureGigRow(env.DB, gigId);

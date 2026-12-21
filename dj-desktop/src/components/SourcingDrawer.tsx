@@ -10,6 +10,8 @@ import {
   Loader2,
   ShoppingBag,
   Youtube,
+  Play,
+  Square,
 } from 'lucide-react';
 import type { YouTubeSearchResult } from '@karaoke-desk/shared';
 import type { ResolvedRequest } from '../types';
@@ -39,6 +41,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
   const [runningHook, setRunningHook] = useState(false);
   const [hookLogs, setHookLogs] = useState('');
   const [hookError, setHookError] = useState('');
+  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!request) return;
@@ -292,38 +295,71 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
               <div className="empty-mini">Searching YouTube karaoke…</div>
             ) : null}
 
-            {results.map((item) => (
-              <div key={item.videoId} className="yt-row">
-                {item.thumbnail ? (
-                  <img src={item.thumbnail} alt="" className="yt-thumb" />
-                ) : null}
-                <div className="yt-body">
-                  <div className="yt-title">{item.title}</div>
-                  <div className="muted-xs">
-                    {item.channel} {item.duration ? `• ${item.duration}` : ''}
+            {results.map((item) => {
+              const isPreviewing = previewVideoId === item.videoId;
+              return (
+                <div key={item.videoId} className="stack-md" style={{ gap: 6 }}>
+                  <div className="yt-row">
+                    {item.thumbnail ? (
+                      <img src={item.thumbnail} alt="" className="yt-thumb" />
+                    ) : null}
+                    <div className="yt-body">
+                      <div className="yt-title">{item.title}</div>
+                      <div className="muted-xs">
+                        {item.channel} {item.duration ? `• ${item.duration}` : ''}
+                      </div>
+                    </div>
+                    <div className="yt-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => setPreviewVideoId(isPreviewing ? null : item.videoId)}
+                        title="Listen to inline preview (starts 20s in)"
+                      >
+                        {isPreviewing ? <Square size={12} /> : <Play size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => window.karaokeApi.openExternal(item.url)}
+                        title="Open on YouTube"
+                      >
+                        <ExternalLink size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-xs"
+                        disabled={runningHook || !hasCommandTemplate || !watchedRequestsDir}
+                        onClick={() => handleRunHook(item.url)}
+                        title="Run configured local sourcing hook into Virtual DJ folder"
+                      >
+                        <Terminal size={13} /> Save
+                      </button>
+                    </div>
                   </div>
+                  {isPreviewing ? (
+                    <div
+                      style={{
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        border: '1px solid rgba(229,193,88,0.35)',
+                        aspectRatio: '16 / 9',
+                        background: '#000',
+                      }}
+                    >
+                      <iframe
+                        src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                          item.videoId
+                        )}?autoplay=1&start=20&rel=0&modestbranding=1`}
+                        title={`Preview: ${item.title}`}
+                        style={{ width: '100%', height: '100%', border: 0 }}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      />
+                    </div>
+                  ) : null}
                 </div>
-                <div className="yt-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => window.karaokeApi.openExternal(item.url)}
-                    title="Preview in browser"
-                  >
-                    <ExternalLink size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    disabled={runningHook || !hasCommandTemplate || !watchedRequestsDir}
-                    onClick={() => handleRunHook(item.url)}
-                    title="Run configured local sourcing hook into Virtual DJ folder"
-                  >
-                    <Terminal size={13} /> Save
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </aside>

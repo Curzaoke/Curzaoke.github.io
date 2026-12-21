@@ -62,6 +62,16 @@ export async function fetchGigStatus(gigId: string): Promise<GigPublicDoc> {
   return data.gig;
 }
 
+export async function verifyGigPin(gigId: string, pin: string): Promise<boolean> {
+  const res = await fetch(apiUrl('/api/gig/verify-pin', gigId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin: pin.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { valid?: boolean };
+  return Boolean(res.ok && data.valid);
+}
+
 export async function fetchMyRequests(
   gigId: string,
   guestUid: string

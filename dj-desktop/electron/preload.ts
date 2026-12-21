@@ -8,6 +8,7 @@ import type {
 import type { DjSettings, StoredLibraryIndex } from './store';
 import type { ScanResult } from './scanner';
 import type { BoothPollResponse } from './cloudClient';
+import type { VdjQueueTrack } from './virtualDj';
 
 export interface AutoSyncEvent {
   tracks: LocalTrack[];
@@ -65,6 +66,27 @@ export interface KaraokeDesktopApi {
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
   onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;
+  startDragVdjTrack: (item: VdjQueueTrack) => void;
+  syncVdjPlaylist: (queue: VdjQueueTrack[]) => Promise<{ playlistPath: string; count: number }>;
+  testVdjConnection: (customUrl?: string) => Promise<{ ok: boolean; version: string }>;
+  sendTrackToVdj: (item: VdjQueueTrack) => Promise<{ ok: boolean; responseText: string }>;
+  getDefaultVdjDir: () => Promise<string>;
+  exportVdjQrOverlays: (payload: {
+    djName: string;
+    guestUrlDisplay: string;
+    qrDataUrl: string;
+    pin: string;
+    pinRequired: boolean;
+  }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
+  toggleTvOverlay: (payload: {
+    open?: boolean;
+    djName: string;
+    guestUrlDisplay: string;
+    qrDataUrl: string;
+    pin: string;
+    pinRequired: boolean;
+    upNext?: string;
+  }) => Promise<{ open: boolean; onSecondaryDisplay?: boolean }>;
   revealFile: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   copyText: (text: string) => Promise<void>;
@@ -103,6 +125,13 @@ const api: KaraokeDesktopApi = {
     return () => ipcRenderer.removeListener('library:autoSynced', listener);
   },
   startDrag: (filePath) => ipcRenderer.send('drag:start', filePath),
+  startDragVdjTrack: (item) => ipcRenderer.send('drag:startVdjTrack', item),
+  syncVdjPlaylist: (queue) => ipcRenderer.invoke('vdj:syncPlaylist', queue),
+  testVdjConnection: (customUrl) => ipcRenderer.invoke('vdj:testConnection', customUrl),
+  sendTrackToVdj: (item) => ipcRenderer.invoke('vdj:sendTrack', item),
+  getDefaultVdjDir: () => ipcRenderer.invoke('vdj:getDefaultDir'),
+  exportVdjQrOverlays: (payload) => ipcRenderer.invoke('vdj:exportQrOverlays', payload),
+  toggleTvOverlay: (payload) => ipcRenderer.invoke('tvOverlay:toggle', payload),
   revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text) => ipcRenderer.invoke('shell:copyText', text),

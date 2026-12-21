@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  screen,
   shell,
   Tray,
 } from 'electron';
@@ -39,8 +40,18 @@ import {
   updateCloudRequest,
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
+import {
+  createSingleTrackVdjDropFile,
+  executeVirtualDjScript,
+  exportVirtualDjQrOverlays,
+  getDefaultVirtualDjDir,
+  syncVirtualDjKaraokePlaylist,
+  testVirtualDjConnection,
+  type VdjQueueTrack,
+} from './virtualDj';
 
 let mainWindow: BrowserWindow | null = null;
+let tvOverlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let syncInProgress = false;
@@ -378,6 +389,170 @@ function registerIpcHandlers(): void {
     }
     return index;
   });
+
+  // VirtualDJ Karaoke Queue M3U sync (#EXTVDJ:<singer>...)
+  ipcMain.handle('vdj:syncPlaylist', async (_e, queue: VdjQueueTrack[]) => {
+    const settings = loadSettings();
+    return syncVirtualDjKaraokePlaylist(settings.vdjDocsDir, queue);
+  });
+
+  // Drag single track WITH Singer Name (#EXTVDJ:<singer>) into VirtualDJ Karaoke Sideview
+  ipcMain.on('drag:startVdjTrack', async (event, item: VdjQueueTrack) => {
+    if (!item?.filePath) return;
+    try {
+      const settings = loadSettings();
+      const dropPath = await createSingleTrackVdjDropFile(settings.vdjDocsDir, item);
+      const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
+      event.sender.startDrag({ file: dropPath, icon });
+    } catch {
+      const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
+      event.sender.startDrag({ file: item.filePath, icon });
+    }
+  });
+
+  // VirtualDJ Network Control HTTP Bridge (VDJ 2023+ Extensions -> Network Control)
+  ipcMain.handle('vdj:testConnection', async (_e, customUrl?: string) => {
+    const settings = loadSettings();
+    return testVirtualDjConnection(customUrl ?? settings.vdjNetworkUrl);
+  });
+
+  ipcMain.handle('vdj:sendTrack', async (_e, item: VdjQueueTrack) => {
+    const settings = loadSettings();
+    const dropPath = await createSingleTrackVdjDropFile(settings.vdjDocsDir, item);
+    // Load the singer-tagged M3U into VirtualDJ's sidelist / karaoke queue via VDJScript
+    const escapedPath = dropPath.replace(/'/g, "\\'");
+    return executeVirtualDjScript(settings.vdjNetworkUrl, `sidelist_add '${escapedPath}'`);
+  });
+
+  ipcMain.handle('vdj:getDefaultDir', () => getDefaultVirtualDjDir());
+
+  // Export live QR Overlay PNGs straight into Documents\VirtualDJ\Curzaoke Overlay\
+  ipcMain.handle(
+    'vdj:exportQrOverlays',
+    async (
+      _e,
+      payload: {
+        djName: string;
+        guestUrlDisplay: string;
+        qrDataUrl: string;
+        pin: string;
+        pinRequired: boolean;
+      }
+    ) => {
+      const settings = loadSettings();
+      let logoDataUrl = '';
+      try {
+        const buf = await fs.readFile(getAppIconPath());
+        logoDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
+      } catch {
+        // optional
+      }
+      return exportVirtualDjQrOverlays({
+        vdjRootDir: settings.vdjDocsDir,
+        logoDataUrl,
+        ...payload,
+      });
+    }
+  );
+
+  // Floating Always-On-Top 2nd Screen (TV / Projector) QR Overlay Window
+  ipcMain.handle(
+    'tvOverlay:toggle',
+    async (
+      _e,
+      payload: {
+        open?: boolean;
+        djName: string;
+        guestUrlDisplay: string;
+        qrDataUrl: string;
+        pin: string;
+        pinRequired: boolean;
+        upNext?: string;
+      }
+    ) => {
+      if (payload.open === false || (payload.open === undefined && tvOverlayWindow)) {
+        if (tvOverlayWindow) {
+          tvOverlayWindow.destroy();
+          tvOverlayWindow = null;
+        }
+        return { open: false };
+      }
+
+      const displays = screen.getAllDisplays();
+      const primary = screen.getPrimaryDisplay();
+      const secondary = displays.find((d) => d.id !== primary.id) ?? primary;
+      const width = 276;
+      const height = 356;
+      const x = secondary.bounds.x + secondary.bounds.width - width - 24;
+      const y = secondary.bounds.y + 24;
+
+      if (!tvOverlayWindow) {
+        tvOverlayWindow = new BrowserWindow({
+          width,
+          height,
+          x,
+          y,
+          frame: false,
+          transparent: true,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          resizable: false,
+          hasShadow: false,
+          webPreferences: { sandbox: true },
+        });
+        tvOverlayWindow.setAlwaysOnTop(true, 'screen-saver');
+        tvOverlayWindow.on('closed', () => {
+          tvOverlayWindow = null;
+        });
+      }
+
+      const esc = (s: string) =>
+        s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      let logoDataUrl = '';
+      try {
+        const buf = await fs.readFile(getAppIconPath());
+        logoDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
+      } catch {
+        // ignore
+      }
+
+      const html = `<!doctype html>
+<html>
+<head><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 276px; height: 356px; background: transparent; font-family: 'Segoe UI', sans-serif; -webkit-app-region: drag; user-select: none; overflow: hidden; }
+  .card { width: 268px; height: 348px; margin: 4px; border-radius: 20px; background: linear-gradient(155deg, rgba(10, 18, 42, 0.94), rgba(5, 8, 20, 0.96)); border: 2.5px solid #d4af37; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; box-shadow: 0 12px 30px rgba(0,0,0,0.7); }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .logo { width: 32px; height: 32px; border-radius: 8px; border: 1.5px solid #e5c158; object-fit: cover; }
+  .name { font-size: 16px; font-weight: 900; color: #f5dc86; letter-spacing: 0.04em; text-transform: uppercase; }
+  .scan { font-size: 10px; font-weight: 800; color: #cbd5f5; letter-spacing: 0.14em; }
+  .qr-box { background: #fff; padding: 7px; border-radius: 12px; border: 2.5px solid #e5c158; }
+  .qr { width: 176px; height: 176px; display: block; }
+  .pin { font-size: 17px; font-weight: 900; color: #070a14; background: linear-gradient(135deg, #f3dc85, #c69523); padding: 3px 14px; border-radius: 999px; letter-spacing: 0.14em; }
+  .upnext { font-size: 11px; color: #38bdf8; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+  .url { font-size: 10px; color: #94a3c4; font-weight: 600; }
+</style></head>
+<body>
+  <div class="card">
+    <div class="head">
+      ${logoDataUrl ? `<img class="logo" src="${logoDataUrl}" />` : ''}
+      <div>
+        <div class="name">${esc(payload.djName)}</div>
+        <div class="scan">SCAN TO REQUEST</div>
+      </div>
+    </div>
+    <div class="qr-box"><img class="qr" src="${payload.qrDataUrl}" /></div>
+    ${payload.pinRequired && payload.pin ? `<div class="pin">PIN: ${esc(payload.pin)}</div>` : ''}
+    ${payload.upNext ? `<div class="upnext">Up Next: ${esc(payload.upNext)}</div>` : ''}
+    <div class="url">${esc(payload.guestUrlDisplay.replace(/^https?:\/\//i, ''))}</div>
+  </div>
+</body></html>`;
+
+      await tvOverlayWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      tvOverlayWindow.showInactive();
+      return { open: true, onSecondaryDisplay: secondary.id !== primary.id };
+    }
+  );
 }
 
 // Ensure single instance so clicking the taskbar/desktop shortcut brings up the existing window

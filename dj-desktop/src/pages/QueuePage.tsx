@@ -9,6 +9,8 @@ import {
   Trash2,
   Mic2,
   ListMusic,
+  Send,
+  RefreshCw,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -18,6 +20,8 @@ interface QueuePageProps {
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
   onDelete: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
+  onSyncVdjPlaylist: () => Promise<void>;
+  onSendToVdj: (req: ResolvedRequest) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -27,6 +31,8 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onSetStatus,
   onDelete,
   onOpenSourcing,
+  onSyncVdjPlaylist,
+  onSendToVdj,
   onNotify,
 }) => {
   const [showHistory, setShowHistory] = useState(false);
@@ -37,13 +43,24 @@ export const QueuePage: React.FC<QueuePageProps> = ({
     <div className="page-stack">
       <div className="page-header">
         <div>
-          <h1>Approved Queue &amp; Virtual DJ Deck Hand-Off</h1>
+          <h1>Approved Queue &amp; VirtualDJ Karaoke Sync</h1>
           <p className="muted-sm">
-            Drag any <strong>Ready</strong> track straight onto a Virtual DJ deck or Sidelist.
+            Drag any <strong>Ready</strong> track straight into VirtualDJ&apos;s{' '}
+            <strong>Karaoke Sideview</strong> (includes Singer Name via <code>#EXTVDJ</code>!) or
+            open <em>Playlists → Curzaoke Live Queue</em> in VirtualDJ.
           </p>
         </div>
 
-        <div className="segmented">
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onSyncVdjPlaylist}
+            title="Writes Documents\VirtualDJ\Playlists\Curzaoke Live Queue.m3u with singer names"
+          >
+            <RefreshCw size={14} /> Sync VDJ Queue
+          </button>
+          <div className="segmented">
           <button
             type="button"
             className={!showHistory ? 'active' : ''}
@@ -58,6 +75,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
           >
             History ({historyRequests.length})
           </button>
+        </div>
         </div>
       </div>
 
@@ -113,17 +131,35 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 
                 <div className="queue-controls">
                   {hasLocal ? (
-                    <div
-                      className="drag-pill"
-                      draggable
-                      onDragStart={(e) => {
-                        e.preventDefault();
-                        window.karaokeApi.startDrag(req.localFilePath!);
-                      }}
-                      title="Drag onto Virtual DJ deck or Sidelist"
-                    >
-                      <GripVertical size={14} /> Drag to VDJ
-                    </div>
+                    <>
+                      <div
+                        className="drag-pill"
+                        draggable
+                        onDragStart={(e) => {
+                          e.preventDefault();
+                          window.karaokeApi.startDragVdjTrack({
+                            id: req.id,
+                            singerName: req.singerName,
+                            artist: req.artist,
+                            songTitle: req.songTitle,
+                            filePath: req.localFilePath!,
+                          });
+                        }}
+                        title="Drag into VirtualDJ Karaoke Sideview (carries Singer Name + Song!)"
+                      >
+                        <GripVertical size={14} /> Drag to VDJ Karaoke
+                      </div>
+                      {!showHistory ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() => onSendToVdj(req)}
+                          title="Send straight to VirtualDJ via Network Control plugin"
+                        >
+                          <Send size={12} /> Send to VDJ
+                        </button>
+                      ) : null}
+                    </>
                   ) : (
                     <button
                       type="button"
