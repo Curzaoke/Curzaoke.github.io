@@ -9,6 +9,7 @@ import {
   Plus,
   Clock,
   FolderOpen,
+  ShieldBan,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -17,6 +18,7 @@ interface InboxPageProps {
   isConnected: boolean;
   onApprove: (req: ResolvedRequest) => Promise<void>;
   onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
+  onBlockGuest: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onAddTestRequest: () => void;
 }
@@ -32,6 +34,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   isConnected,
   onApprove,
   onDecline,
+  onBlockGuest,
   onOpenSourcing,
   onAddTestRequest,
 }) => {
@@ -169,7 +172,19 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                           setCustomReason('');
                         }}
                       >
-                        Confirm Decline
+                        Decline
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs text-red"
+                        title="Block this troll's phone & IP for tonight and clear their pending requests"
+                        onClick={() => {
+                          onBlockGuest(req);
+                          setDecliningId(null);
+                          setCustomReason('');
+                        }}
+                      >
+                        <ShieldBan size={13} /> Block Device
                       </button>
                       <button
                         type="button"

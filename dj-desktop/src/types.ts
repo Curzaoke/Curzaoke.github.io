@@ -15,7 +15,16 @@ export interface DjSettings {
   watchedRequestsDir: string;
   sourcingCommandTemplate: string;
   playNotificationSound: boolean;
+  autoSyncFolders: boolean;
+  minimizeToTray: boolean;
   hasDjAdminKey?: boolean;
+}
+
+export interface AutoSyncEvent {
+  tracks: LocalTrack[];
+  scannedAt: string;
+  published: boolean;
+  error?: string;
 }
 
 export interface StoredLibraryIndex {
@@ -73,6 +82,7 @@ export interface KaraokeDesktopApi {
     >
   ) => Promise<{ request: SongRequestDoc & { id: string } }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  blockGuestByRequest: (requestId: string) => Promise<{ ok: boolean }>;
   completeCloudSearch: (
     searchId: string,
     payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
@@ -85,6 +95,7 @@ export interface KaraokeDesktopApi {
     title: string;
   }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
+  onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;
   revealFile: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;

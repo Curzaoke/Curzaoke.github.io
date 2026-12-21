@@ -1,8 +1,11 @@
-import type {
-  GigPublicDoc,
-  RequestStatus,
-  SongRequestDoc,
-  YouTubeSearchResult,
+import {
+  moderateGuestSubmission,
+  moderateSearchQuery,
+  normalizeForSearch,
+  type GigPublicDoc,
+  type RequestStatus,
+  type SongRequestDoc,
+  type YouTubeSearchResult,
 } from '@karaoke-desk/shared';
 
 interface WorkerEnv {
@@ -28,6 +31,7 @@ interface RequestRow {
   id: string;
   gig_id: string;
   guest_uid: string;
+  ip_hash?: string;
   singer_name: string;
   song_title: string;
   artist: string;
@@ -65,6 +69,8 @@ const VALID_STATUSES = new Set<RequestStatus>([
 
 const RELAY_TTL_MS = 25_000;
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024; // 20 MiB
+const REQUEST_COOLDOWN_MS = 45_000; // 45s between requests per guest/IP
+const MAX_ACTIVE_REQUESTS_PER_GUEST = 3; // Max 3 pending/approved songs per guest
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -101,10 +107,22 @@ function normalizeYouTubeUrl(raw: unknown): string {
   return '';
 }
 
-/**
- * Constant-time secret/PIN comparison using SHA-256 digests to avoid timing
- * or length side-channels.
- */
+async function hashClientIp(request: Request, salt: string): Promise<string> {
+  const ip =
+    request.headers.get('CF-Connecting-IP') ??
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ??
+    '';
+  if (!ip) return '';
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${salt}:${ip}`)
+  );
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 async function timingSafeStringEqual(provided: string, expected: string): Promise<boolean> {
   const encoder = new TextEncoder();
   const [a, b] = await Promise.all([
@@ -301,7 +319,7 @@ export default {
         }
       }
 
-      // 3. Catalog (GET from KV with static fallback hint, PUT by DJ)
+      // 3. Catalog (GET from KV, PUT by DJ)
       if (path === '/api/catalog') {
         const kvKey = `catalog:${gigId}`;
         if (request.method === 'GET') {
@@ -313,7 +331,7 @@ export default {
             status: 200,
             headers: {
               'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'public, max-age=20',
+              'Cache-Control': 'public, max-age=15',
               ...CORS_HEADERS,
             },
           });
@@ -331,7 +349,6 @@ export default {
           if (rawBody.length > MAX_CATALOG_BYTES) {
             return jsonResponse({ error: 'Catalog exceeds 20 MB limit' }, 413);
           }
-          // Validate basic catalog structure
           const parsed = JSON.parse(rawBody) as {
             version?: number;
             djName?: string;
@@ -346,9 +363,10 @@ export default {
           await env.CATALOG_KV.put(kvKey, rawBody);
           await ensureGigRow(env.DB, gigId);
           const updatedAt = parsed.updatedAt || new Date().toISOString();
-          const djName = typeof parsed.djName === 'string' && parsed.djName.trim()
-            ? parsed.djName.trim().slice(0, 80)
-            : 'Karaoke Desk';
+          const djName =
+            typeof parsed.djName === 'string' && parsed.djName.trim()
+              ? parsed.djName.trim().slice(0, 80)
+              : 'Curzaoke';
 
           await env.DB.prepare(
             `UPDATE gigs SET catalog_updated_at = ?, dj_name = ?, updated_at = ? WHERE gig_id = ?`
@@ -373,17 +391,14 @@ export default {
         }
       }
 
-      // 4. Combined DJ Booth Poll Endpoint (1 request syncs gig + requests + pending searches + heartbeat)
+      // 4. Combined DJ Booth Poll Endpoint
       if (path === '/api/dj/poll' && request.method === 'GET') {
         if (!(await isDjAuthorized(request, env))) {
           return jsonResponse({ error: 'Unauthorized' }, 401);
         }
         const now = Date.now();
         await ensureGigRow(env.DB, gigId);
-        // Update DJ heartbeat so guests know the YouTube Search Relay is live
-        await env.DB.prepare(
-          `UPDATE gigs SET relay_last_seen = ? WHERE gig_id = ?`
-        )
+        await env.DB.prepare(`UPDATE gigs SET relay_last_seen = ? WHERE gig_id = ?`)
           .bind(now, gigId)
           .run();
 
@@ -413,7 +428,63 @@ export default {
         });
       }
 
-      // 5. Guest & DJ Song Requests
+      // 5. DJ Block Troll Device/IP (1-click ban from Inbox)
+      if (path === '/api/guests/block' && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const body = await readJsonBody<{ requestId?: string }>(request);
+        if (!body.requestId) {
+          return jsonResponse({ error: 'requestId required' }, 400);
+        }
+
+        const reqRow = await env.DB.prepare(
+          `SELECT * FROM requests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(body.requestId, gigId)
+          .first<RequestRow>();
+
+        if (!reqRow) {
+          return jsonResponse({ error: 'Request not found' }, 404);
+        }
+
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO blocked_guests (id, gig_id, guest_uid, ip_hash, label, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            crypto.randomUUID(),
+            gigId,
+            reqRow.guest_uid,
+            reqRow.ip_hash ?? '',
+            reqRow.singer_name.slice(0, 60),
+            now
+          )
+          .run();
+
+        // Automatically decline all pending requests from this guest/IP
+        if (reqRow.ip_hash) {
+          await env.DB.prepare(
+            `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
+             WHERE gig_id = ? AND status = 'pending' AND (guest_uid = ? OR ip_hash = ?)`
+          )
+            .bind(now, gigId, reqRow.guest_uid, reqRow.ip_hash)
+            .run();
+        } else {
+          await env.DB.prepare(
+            `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
+             WHERE gig_id = ? AND status = 'pending' AND guest_uid = ?`
+          )
+            .bind(now, gigId, reqRow.guest_uid)
+            .run();
+        }
+
+        console.log(JSON.stringify({ message: 'guest blocked', gigId, requestId: body.requestId }));
+        return jsonResponse({ ok: true });
+      }
+
+      // 6. Guest & DJ Song Requests (with Anti-Troll Moderation + Rate Limiting + Deduplication)
       if (path === '/api/requests') {
         if (request.method === 'GET') {
           const isDj = await isDjAuthorized(request, env);
@@ -475,39 +546,148 @@ export default {
           const guestUid = (body.guestUid ?? request.headers.get('X-Guest-Uid') ?? '').trim().slice(0, 128);
           const singerName = (body.singerName ?? '').trim().slice(0, 60);
           const songTitle = (body.songTitle ?? '').trim().slice(0, 160);
+          const artist = (body.artist ?? '').trim().slice(0, 160);
+          const notes = (body.notes ?? '').trim().slice(0, 200);
+          const inLibrary = Boolean(body.inLibrary);
+
           if (!guestUid || !singerName || !songTitle) {
-            return jsonResponse({ error: 'guestUid, singerName, and songTitle are required.' }, 400);
+            return jsonResponse({ error: 'Singer name and song title are required.' }, 400);
+          }
+
+          const ipHash = await hashClientIp(request, `${gigId}:${env.DJ_ADMIN_KEY.slice(0, 8)}`);
+
+          if (!isDj) {
+            // A. Content moderation (slurs, profanity, prank names)
+            const mod = moderateGuestSubmission({
+              singerName,
+              songTitle,
+              artist,
+              notes,
+              inLibrary,
+            });
+            if (!mod.allowed) {
+              console.log(JSON.stringify({ message: 'request blocked by moderation', gigId }));
+              return jsonResponse({ error: mod.reason || 'Request rejected by content filter.' }, 400);
+            }
+
+            // B. Check DJ ban list (device or IP)
+            const banRow = ipHash
+              ? await env.DB.prepare(
+                  `SELECT id FROM blocked_guests WHERE gig_id = ? AND (guest_uid = ? OR ip_hash = ?) LIMIT 1`
+                )
+                  .bind(gigId, guestUid, ipHash)
+                  .first<{ id: string }>()
+              : await env.DB.prepare(
+                  `SELECT id FROM blocked_guests WHERE gig_id = ? AND guest_uid = ? LIMIT 1`
+                )
+                  .bind(gigId, guestUid)
+                  .first<{ id: string }>();
+
+            if (banRow) {
+              return jsonResponse(
+                { error: 'Your device has been paused from sending requests tonight.' },
+                403
+              );
+            }
+
+            // C. Per-guest/IP cooldown (45s) & active request cap (3 active)
+            const nowCheck = Date.now();
+            const recentRow = ipHash
+              ? await env.DB.prepare(
+                  `SELECT created_at FROM requests
+                   WHERE gig_id = ? AND (guest_uid = ? OR ip_hash = ?)
+                   ORDER BY created_at DESC LIMIT 1`
+                )
+                  .bind(gigId, guestUid, ipHash)
+                  .first<{ created_at: number }>()
+              : await env.DB.prepare(
+                  `SELECT created_at FROM requests
+                   WHERE gig_id = ? AND guest_uid = ?
+                   ORDER BY created_at DESC LIMIT 1`
+                )
+                  .bind(gigId, guestUid)
+                  .first<{ created_at: number }>();
+
+            if (recentRow && nowCheck - recentRow.created_at < REQUEST_COOLDOWN_MS) {
+              const waitSec = Math.ceil((REQUEST_COOLDOWN_MS - (nowCheck - recentRow.created_at)) / 1000);
+              return jsonResponse(
+                { error: `Easy tiger! Please wait ${waitSec}s before sending another request.` },
+                429
+              );
+            }
+
+            const activeCountRow = ipHash
+              ? await env.DB.prepare(
+                  `SELECT COUNT(*) AS cnt FROM requests
+                   WHERE gig_id = ? AND status IN ('pending', 'approved')
+                   AND (guest_uid = ? OR ip_hash = ?)`
+                )
+                  .bind(gigId, guestUid, ipHash)
+                  .first<{ cnt: number }>()
+              : await env.DB.prepare(
+                  `SELECT COUNT(*) AS cnt FROM requests
+                   WHERE gig_id = ? AND status IN ('pending', 'approved')
+                   AND guest_uid = ?`
+                )
+                  .bind(gigId, guestUid)
+                  .first<{ cnt: number }>();
+
+            if ((activeCountRow?.cnt ?? 0) >= MAX_ACTIVE_REQUESTS_PER_GUEST) {
+              return jsonResponse(
+                {
+                  error: `You already have ${MAX_ACTIVE_REQUESTS_PER_GUEST} songs waiting in the queue. Wait for one to finish before requesting another!`,
+                },
+                429
+              );
+            }
+
+            // D. Duplicate active song check
+            const activeSongs = await env.DB.prepare(
+              `SELECT song_title, artist FROM requests
+               WHERE gig_id = ? AND status IN ('pending', 'approved', 'playing') LIMIT 100`
+            )
+              .bind(gigId)
+              .all<{ song_title: string; artist: string }>();
+
+            const targetNorm = `${normalizeForSearch(artist)}|${normalizeForSearch(songTitle)}`;
+            const isDup = (activeSongs.results ?? []).some(
+              (r) => `${normalizeForSearch(r.artist)}|${normalizeForSearch(r.song_title)}` === targetNorm
+            );
+            if (isDup) {
+              return jsonResponse(
+                { error: 'That song is already in tonight’s queue—pick another banger!' },
+                409
+              );
+            }
           }
 
           const id = crypto.randomUUID();
           const now = Date.now();
-          const artist = (body.artist ?? '').trim().slice(0, 160);
           const trackId =
             typeof body.trackId === 'string' && body.trackId.trim()
               ? body.trackId.trim().slice(0, 64)
               : null;
           const brand = (body.brand ?? '').trim().slice(0, 60);
-          const inLibrary = body.inLibrary ? 1 : 0;
           const youtubeUrl = normalizeYouTubeUrl(body.youtubeUrl);
           const youtubeTitle = (body.youtubeTitle ?? '').trim().slice(0, 200);
-          const notes = (body.notes ?? '').trim().slice(0, 200);
 
           await env.DB.prepare(
             `INSERT INTO requests
-             (id, gig_id, guest_uid, singer_name, song_title, artist, track_id, brand, in_library,
+             (id, gig_id, guest_uid, ip_hash, singer_name, song_title, artist, track_id, brand, in_library,
               youtube_url, youtube_title, notes, status, dj_note, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`
           )
             .bind(
               id,
               gigId,
               guestUid,
+              ipHash,
               singerName,
               songTitle,
               artist,
               trackId,
               brand,
-              inLibrary,
+              inLibrary ? 1 : 0,
               youtubeUrl,
               youtubeTitle,
               notes,
@@ -516,7 +696,7 @@ export default {
             )
             .run();
 
-          console.log(JSON.stringify({ message: 'request created', gigId, requestId: id, inLibrary: Boolean(inLibrary) }));
+          console.log(JSON.stringify({ message: 'request created', gigId, requestId: id, inLibrary }));
 
           return jsonResponse(
             {
@@ -528,7 +708,7 @@ export default {
                 artist,
                 trackId,
                 brand,
-                inLibrary: Boolean(inLibrary),
+                inLibrary,
                 youtubeUrl,
                 youtubeTitle,
                 notes,
@@ -544,7 +724,7 @@ export default {
         }
       }
 
-      // 6. Single Request Update (DJ only) or Delete (DJ or Guest canceling own pending request)
+      // 7. Single Request Update / Delete
       const reqMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})$/);
       if (reqMatch) {
         const requestId = reqMatch[1];
@@ -646,7 +826,7 @@ export default {
         }
       }
 
-      // 7. Guest YouTube Search Relay (create search, poll result, DJ fulfill)
+      // 8. Guest YouTube Search Relay (with moderation check)
       if (path === '/api/searches' && request.method === 'POST') {
         const gig = await ensureGigRow(env.DB, gigId);
         const relayFresh = gig.relay_online === 1 && Date.now() - gig.relay_last_seen <= RELAY_TTL_MS;
@@ -659,6 +839,11 @@ export default {
         const searchQuery = (body.query ?? '').trim().slice(0, 120);
         if (!guestUid || searchQuery.length < 2) {
           return jsonResponse({ error: 'Query must be at least 2 characters.' }, 400);
+        }
+
+        const mod = moderateSearchQuery(searchQuery);
+        if (!mod.allowed) {
+          return jsonResponse({ error: mod.reason || 'Search blocked.' }, 400);
         }
 
         const id = crypto.randomUUID();

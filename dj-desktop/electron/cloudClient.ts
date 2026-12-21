@@ -126,3 +126,10 @@ export async function completeCloudSearch(
     body: JSON.stringify(payload),
   });
 }
+
+export async function blockGuestByRequest(requestId: string): Promise<{ ok: boolean }> {
+  return cloudRequest('/api/guests/block', {
+    method: 'POST',
+    body: JSON.stringify({ requestId }),
+  });
+}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Mic2, X, Lock, Sparkles, Send } from 'lucide-react';
-import type { PublicTrack } from '@karaoke-desk/shared';
+import { moderateGuestSubmission, type PublicTrack } from '@karaoke-desk/shared';
 
 interface RequestModalProps {
   track: PublicTrack | null;
@@ -54,6 +54,17 @@ export const RequestModal: React.FC<RequestModalProps> = ({
     }
     if (pinRequired && !pin.trim()) {
       setError('Please enter tonight’s Gig PIN (ask the DJ or check the screen).');
+      return;
+    }
+    const mod = moderateGuestSubmission({
+      singerName: singerName.trim(),
+      songTitle,
+      artist,
+      notes: notes.trim(),
+      inLibrary: isLibrary,
+    });
+    if (!mod.allowed) {
+      setError(mod.reason || 'Please keep names and notes clean and respectful.');
       return;
     }
     setError('');

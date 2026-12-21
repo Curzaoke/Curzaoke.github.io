@@ -9,6 +9,13 @@ import type { DjSettings, StoredLibraryIndex } from './store';
 import type { ScanResult } from './scanner';
 import type { BoothPollResponse } from './cloudClient';
 
+export interface AutoSyncEvent {
+  tracks: LocalTrack[];
+  scannedAt: string;
+  published: boolean;
+  error?: string;
+}
+
 export interface KaraokeDesktopApi {
   getSettings: () => Promise<DjSettings>;
   saveSettings: (partial: Partial<DjSettings>) => Promise<DjSettings>;
@@ -43,6 +50,7 @@ export interface KaraokeDesktopApi {
     >
   ) => Promise<{ request: SongRequestDoc & { id: string } }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  blockGuestByRequest: (requestId: string) => Promise<{ ok: boolean }>;
   completeCloudSearch: (
     searchId: string,
     payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
@@ -55,6 +63,7 @@ export interface KaraokeDesktopApi {
     title: string;
   }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
+  onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;
   revealFile: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
@@ -77,6 +86,7 @@ const api: KaraokeDesktopApi = {
   updateCloudRequest: (requestId, updates) =>
     ipcRenderer.invoke('cloud:updateRequest', requestId, updates),
   deleteCloudRequest: (requestId) => ipcRenderer.invoke('cloud:deleteRequest', requestId),
+  blockGuestByRequest: (requestId) => ipcRenderer.invoke('cloud:blockGuest', requestId),
   completeCloudSearch: (searchId, payload) =>
     ipcRenderer.invoke('cloud:completeSearch', searchId, payload),
   searchYouTube: (query, limit) => ipcRenderer.invoke('youtube:search', query, limit),
@@ -86,6 +96,11 @@ const api: KaraokeDesktopApi = {
       cb(data);
     ipcRenderer.on('hook:log', listener);
     return () => ipcRenderer.removeListener('hook:log', listener);
+  },
+  onAutoSynced: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, data: AutoSyncEvent) => cb(data);
+    ipcRenderer.on('library:autoSynced', listener);
+    return () => ipcRenderer.removeListener('library:autoSynced', listener);
   },
   startDrag: (filePath) => ipcRenderer.send('drag:start', filePath),
   revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),

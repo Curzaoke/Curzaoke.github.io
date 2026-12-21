@@ -165,31 +165,41 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <header className="top-header">
-        <div className="brand-row">
-          <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
-          <div>
-            <h1 className="brand-title">{djName}</h1>
-            <div className="brand-tagline">everybody&apos;s a star</div>
-            <div className="brand-sub">
-              {gig?.venueName ? `${gig.venueName} • ` : ''}
-              {tracks.length.toLocaleString()} songs in collection
+      <header className="hero-header">
+        <div className="hero-glow" aria-hidden="true" />
+        <div className="hero-inner">
+          <div className="brand-row">
+            <div className="logo-ring">
+              <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+            </div>
+            <div className="brand-copy">
+              <div className="brand-kicker">THE CURZAOKE COLLECTION</div>
+              <h1 className="brand-title">{djName}</h1>
+              <div className="brand-tagline">everybody&apos;s a star</div>
             </div>
           </div>
-        </div>
 
-        <div className="status-strip">
-          {!apiOnline ? (
-            <span className="pill pill-amber">Reconnecting…</span>
-          ) : acceptingRequests ? (
-            <span className="pill pill-green">
-              <Radio size={12} /> Requests Open
-            </span>
-          ) : (
-            <span className="pill pill-red">
-              <AlertCircle size={12} /> Requests Paused
-            </span>
-          )}
+          <div className="hero-meta-bar">
+            <div className="hero-stat">
+              <Mic2 size={13} className="text-gold" />
+              <span>
+                {gig?.venueName ? `${gig.venueName} • ` : ''}
+                <strong>{tracks.length.toLocaleString()}</strong> tracks ready
+              </span>
+            </div>
+
+            {!apiOnline ? (
+              <span className="pill pill-amber">Reconnecting…</span>
+            ) : acceptingRequests ? (
+              <span className="pill pill-live">
+                <span className="live-dot" /> Requests Live
+              </span>
+            ) : (
+              <span className="pill pill-red">
+                <AlertCircle size={12} /> Requests Paused
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -220,7 +230,7 @@ export const App: React.FC = () => {
         </button>
       </nav>
 
-      <main className="main-content">
+      <main className="main-content view-transition" key={tab}>
         {tab === 'library' ? (
           <div className="stack-md">
             <div className="search-box search-box-lg">

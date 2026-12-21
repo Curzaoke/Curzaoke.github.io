@@ -1,7 +1,22 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  shell,
+  Tray,
+} from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { encodeCatalog, type LocalTrack, type SongRequestDoc, type YouTubeSearchResult } from '@karaoke-desk/shared';
+import {
+  encodeCatalog,
+  type LocalTrack,
+  type SongRequestDoc,
+  type YouTubeSearchResult,
+} from '@karaoke-desk/shared';
 import {
   loadDjAdminKey,
   loadLibraryIndex,
@@ -15,6 +30,7 @@ import { scanKaraokeFolders } from './scanner';
 import { searchYouTubeKaraoke } from './youtubeSearch';
 import { runConfigurableSourcingHook } from './sourcingHook';
 import {
+  blockGuestByRequest,
   completeCloudSearch,
   deleteCloudRequest,
   pollCloudBooth,
@@ -22,22 +38,148 @@ import {
   updateCloudGig,
   updateCloudRequest,
 } from './cloudClient';
+import { KaraokeFolderWatcher } from './folderWatcher';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let syncInProgress = false;
 
-// Crisp 24x24 purple music badge PNG used for Windows native drag-and-drop ghost icon
 const DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAWElEQVR42mP8z8DwnwENMNJSwaiBUQNGDRg1YNSAUQNGDRg1YNSAUQPoawD7////GejJw4cP/9PTgP///zPQk0fLglEDRg0YNWDUgFEDRg0YNWDUgFED6GsAAJv5D9u57Y2eAAAAAElFTkSuQmCC';
 
+function getAppIconPath(): string {
+  const distIcon = path.join(__dirname, '..', 'dist', 'curzaoke-gold.jpg');
+  const publicIcon = path.join(__dirname, '..', 'public', 'curzaoke-gold.jpg');
+  return app.isPackaged ? distIcon : publicIcon;
+}
+
+function getAllWatchFolders(settings: DjSettings): string[] {
+  const dirs = [...settings.libraryFolders];
+  if (settings.watchedRequestsDir.trim()) {
+    dirs.push(settings.watchedRequestsDir.trim());
+  }
+  return Array.from(new Set(dirs.filter(Boolean)));
+}
+
+async function runScanAndOptionalPublish(publishToCloud: boolean): Promise<{
+  totalTracks: number;
+  scannedAt: string;
+  published: boolean;
+  error?: string;
+}> {
+  if (syncInProgress) {
+    const current = loadLibraryIndex();
+    return { totalTracks: current.tracks.length, scannedAt: current.scannedAt, published: false };
+  }
+  syncInProgress = true;
+  try {
+    const settings = loadSettings();
+    const folders = getAllWatchFolders(settings);
+    if (folders.length === 0) {
+      return { totalTracks: 0, scannedAt: new Date().toISOString(), published: false };
+    }
+
+    const scanRes = await scanKaraokeFolders(folders);
+    const scannedAt = new Date().toISOString();
+    saveLibraryIndex({ scannedAt, tracks: scanRes.tracks });
+
+    let published = false;
+    let publishError: string | undefined;
+
+    if (publishToCloud && settings.cloudAppUrl.trim() && loadDjAdminKey().trim()) {
+      try {
+        const catalog = encodeCatalog(scanRes.tracks, settings.djName, scannedAt);
+        await publishCatalogToCloud(catalog);
+        published = true;
+      } catch (err) {
+        publishError = err instanceof Error ? err.message : 'Auto-publish failed';
+      }
+    }
+
+    mainWindow?.webContents.send('library:autoSynced', {
+      tracks: scanRes.tracks,
+      scannedAt,
+      published,
+      error: publishError,
+    });
+
+    return {
+      totalTracks: scanRes.tracks.length,
+      scannedAt,
+      published,
+      error: publishError,
+    };
+  } finally {
+    syncInProgress = false;
+  }
+}
+
+const folderWatcher = new KaraokeFolderWatcher(() => {
+  const settings = loadSettings();
+  if (settings.autoSyncFolders) {
+    runScanAndOptionalPublish(true).catch(() => {});
+  }
+});
+
+function refreshFolderWatcher(): void {
+  const settings = loadSettings();
+  if (settings.autoSyncFolders) {
+    folderWatcher.watch(getAllWatchFolders(settings));
+  } else {
+    folderWatcher.stop();
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWindow) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray(): void {
+  if (tray) return;
+  const img = nativeImage.createFromPath(getAppIconPath()).resize({ width: 20, height: 20 });
+  tray = new Tray(img.isEmpty() ? nativeImage.createFromDataURL(DRAG_ICON_DATA_URL) : img);
+  tray.setToolTip('Curzaoke Collection — Live Auto-Sync Active');
+
+  const contextMenu = Menu.buildFromTemplate([
+    { label: 'Open Curzaoke Collection', click: () => showMainWindow() },
+    {
+      label: 'Scan & Sync Songbook Now',
+      click: () => {
+        runScanAndOptionalPublish(true).catch(() => {});
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit Curzaoke Collection',
+      click: () => {
+        isQuitting = true;
+        folderWatcher.stop();
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 980,
-    minHeight: 660,
-    backgroundColor: '#080c18',
+    width: 1320,
+    height: 840,
+    minWidth: 1000,
+    minHeight: 680,
+    backgroundColor: '#050814',
     title: 'Curzaoke Collection — Virtual DJ Companion',
-    icon: path.join(__dirname, '..', 'dist', 'curzaoke-gold.jpg'),
+    icon: getAppIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -54,6 +196,14 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  mainWindow.on('close', (event) => {
+    const settings = loadSettings();
+    if (!isQuitting && settings.minimizeToTray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -62,7 +212,11 @@ function createWindow(): void {
 function registerIpcHandlers(): void {
   ipcMain.handle('settings:get', () => loadSettings());
 
-  ipcMain.handle('settings:save', (_e, partial: Partial<DjSettings>) => saveSettings(partial));
+  ipcMain.handle('settings:save', (_e, partial: Partial<DjSettings>) => {
+    const updated = saveSettings(partial);
+    refreshFolderWatcher();
+    return updated;
+  });
 
   ipcMain.handle('settings:saveDjAdminKey', (_e, key: string) => {
     saveDjAdminKey(key);
@@ -93,10 +247,12 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('library:scan', async (_e, folders?: string[]) => {
     const settings = loadSettings();
-    const targetFolders = folders && folders.length > 0 ? folders : settings.libraryFolders;
+    const targetFolders =
+      folders && folders.length > 0 ? folders : getAllWatchFolders(settings);
     const scanRes = await scanKaraokeFolders(targetFolders);
     const scannedAt = new Date().toISOString();
     saveLibraryIndex({ scannedAt, tracks: scanRes.tracks });
+    refreshFolderWatcher();
     return { ...scanRes, scannedAt };
   });
 
@@ -154,6 +310,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('cloud:deleteRequest', (_e, requestId: string) => deleteCloudRequest(requestId));
 
+  ipcMain.handle('cloud:blockGuest', (_e, requestId: string) => blockGuestByRequest(requestId));
+
   ipcMain.handle(
     'cloud:completeSearch',
     (
@@ -187,7 +345,6 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Native Windows drag-and-drop straight onto Virtual DJ decks or Sidelist!
   ipcMain.on('drag:start', (event, filePath: string) => {
     if (!filePath) return;
     const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
@@ -223,15 +380,42 @@ function registerIpcHandlers(): void {
   });
 }
 
-app.whenReady().then(() => {
-  registerIpcHandlers();
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// Ensure single instance so clicking the taskbar/desktop shortcut brings up the existing window
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.whenReady().then(() => {
+    registerIpcHandlers();
+    createTray();
+    createWindow();
+    refreshFolderWatcher();
+
+    // Auto-sync folders silently on launch if autoSyncFolders is enabled
+    const settings = loadSettings();
+    if (settings.autoSyncFolders && getAllWatchFolders(settings).length > 0) {
+      setTimeout(() => {
+        runScanAndOptionalPublish(true).catch(() => {});
+      }, 2500);
+    }
+
+    app.on('activate', () => {
+      showMainWindow();
+    });
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    folderWatcher.stop();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && isQuitting) {
+      app.quit();
+    }
+  });
+}

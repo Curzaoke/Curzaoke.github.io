@@ -19,6 +19,8 @@ export interface DjSettings {
   watchedRequestsDir: string;
   sourcingCommandTemplate: string;
   playNotificationSound: boolean;
+  autoSyncFolders: boolean;
+  minimizeToTray: boolean;
   hasDjAdminKey?: boolean;
 }
 
@@ -37,6 +39,8 @@ const DEFAULT_SETTINGS: DjSettings = {
   sourcingCommandTemplate:
     'yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
   playNotificationSound: true,
+  autoSyncFolders: true,
+  minimizeToTray: true,
 };
 
 function getSettingsPath(): string {

@@ -34,6 +34,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [playNotificationSound, setPlayNotificationSound] = useState(
     settings.playNotificationSound
   );
+  const [autoSyncFolders, setAutoSyncFolders] = useState(settings.autoSyncFolders);
+  const [minimizeToTray, setMinimizeToTray] = useState(settings.minimizeToTray);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,6 +47,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       watchedRequestsDir: watchedRequestsDir.trim(),
       sourcingCommandTemplate: sourcingCommandTemplate.trim(),
       playNotificationSound,
+      autoSyncFolders,
+      minimizeToTray,
     });
 
     if (djKeyInput.trim()) {
@@ -150,7 +154,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 checked={playNotificationSound}
                 onChange={(e) => setPlayNotificationSound(e.target.checked)}
               />
-              <span>Play subtle chime when a new guest request arrives</span>
+              <span>Play chime when a new guest request arrives</span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={autoSyncFolders}
+                onChange={(e) => setAutoSyncFolders(e.target.checked)}
+              />
+              <span>Auto-watch karaoke folders &amp; sync clean filenames live to web app</span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={minimizeToTray}
+                onChange={(e) => setMinimizeToTray(e.target.checked)}
+              />
+              <span>Minimize to Windows System Tray when closing window</span>
             </label>
           </div>
 

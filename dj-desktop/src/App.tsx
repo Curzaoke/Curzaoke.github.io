@@ -77,6 +77,17 @@ export const App: React.FC = () => {
     })();
   }, []);
 
+  // Subscribe to background folder auto-sync updates
+  useEffect(() => {
+    return window.karaokeApi.onAutoSynced((evt) => {
+      setTracks(evt.tracks);
+      setScannedAt(evt.scannedAt);
+      if (evt.published) {
+        notify(`Auto-synced ${evt.tracks.length.toLocaleString()} songs live to Curzaoke!`);
+      }
+    });
+  }, []);
+
   const canConnectCloud = Boolean(settings?.cloudAppUrl.trim() && settings?.hasDjAdminKey);
 
   // Live Cloudflare polling loop (syncs gig, incoming requests, AND guest YouTube search relay)
@@ -286,6 +297,22 @@ export const App: React.FC = () => {
     notify(`Declined "${req.songTitle}".`);
   };
 
+  const handleBlockGuest = async (req: ResolvedRequest) => {
+    if (cloudConnected) {
+      await window.karaokeApi.blockGuestByRequest(req.id);
+      setRemoteRequests((prev) =>
+        prev.map((r) =>
+          r.guestUid === req.guestUid && r.status === 'pending'
+            ? { ...r, status: 'declined', djNote: 'Blocked by DJ' }
+            : r
+        )
+      );
+    } else {
+      setLocalTestRequests((prev) => prev.filter((r) => r.id !== req.id));
+    }
+    notify(`Blocked "${req.singerName}" from sending further requests tonight.`);
+  };
+
   const handleDeleteRequest = async (req: ResolvedRequest) => {
     if (cloudConnected) {
       await window.karaokeApi.deleteCloudRequest(req.id);
@@ -384,10 +411,12 @@ export const App: React.FC = () => {
     <div className="desktop-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+          <div className="logo-ring-sm">
+            <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+          </div>
           <div>
             <div className="brand-name">{settings.djName}</div>
-            <div className="brand-tagline">Curzaoke Collection</div>
+            <div className="brand-tagline">everybody&apos;s a star</div>
           </div>
         </div>
 
@@ -447,76 +476,81 @@ export const App: React.FC = () => {
         <div className="sidebar-footer">
           <div className="status-card">
             <div className="label-inline">
-              <Radio size={14} className={cloudConnected ? 'text-green' : 'muted-icon'} />
-              <strong>{cloudConnected ? 'Cloud Live Connected' : 'Local / Offline Mode'}</strong>
+              <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
+              <strong>{cloudConnected ? 'Cloud Live' : 'Offline Mode'}</strong>
             </div>
             <div className="muted-xs">
               {cloudError
                 ? cloudError
-                : `${tracks.length.toLocaleString()} local tracks indexed`}
+                : `${tracks.length.toLocaleString()} tracks • ${
+                    settings.autoSyncFolders ? 'Auto-Sync ON' : 'Manual Sync'
+                  }`}
             </div>
           </div>
         </div>
       </aside>
 
       <main className="workspace">
-        {nav === 'inbox' ? (
-          <InboxPage
-            pendingRequests={pendingRequests}
-            isConnected={cloudConnected}
-            onApprove={handleApprove}
-            onDecline={handleDecline}
-            onOpenSourcing={(req) => setSourcingRequestId(req.id)}
-            onAddTestRequest={handleAddTestRequest}
-          />
-        ) : null}
+        <div className="view-transition" key={nav}>
+          {nav === 'inbox' ? (
+            <InboxPage
+              pendingRequests={pendingRequests}
+              isConnected={cloudConnected}
+              onApprove={handleApprove}
+              onDecline={handleDecline}
+              onBlockGuest={handleBlockGuest}
+              onOpenSourcing={(req) => setSourcingRequestId(req.id)}
+              onAddTestRequest={handleAddTestRequest}
+            />
+          ) : null}
 
-        {nav === 'queue' ? (
-          <QueuePage
-            activeQueue={activeQueue}
-            historyRequests={historyRequests}
-            onSetStatus={(req, status) => mutateRequest(req, { status })}
-            onDelete={handleDeleteRequest}
-            onOpenSourcing={(req) => setSourcingRequestId(req.id)}
-            onNotify={notify}
-          />
-        ) : null}
+          {nav === 'queue' ? (
+            <QueuePage
+              activeQueue={activeQueue}
+              historyRequests={historyRequests}
+              onSetStatus={(req, status) => mutateRequest(req, { status })}
+              onDelete={handleDeleteRequest}
+              onOpenSourcing={(req) => setSourcingRequestId(req.id)}
+              onNotify={notify}
+            />
+          ) : null}
 
-        {nav === 'library' ? (
-          <LibraryPage
-            settings={settings}
-            tracks={tracks}
-            scannedAt={scannedAt}
-            onUpdateFolders={(folders) => handleSaveSettings({ libraryFolders: folders })}
-            onScan={handleScan}
-            onPublishCloud={handlePublishCloud}
-            onExportLocal={handleExportLocal}
-            scanning={scanning}
-            publishing={publishing}
-          />
-        ) : null}
+          {nav === 'library' ? (
+            <LibraryPage
+              settings={settings}
+              tracks={tracks}
+              scannedAt={scannedAt}
+              onUpdateFolders={(folders) => handleSaveSettings({ libraryFolders: folders })}
+              onScan={handleScan}
+              onPublishCloud={handlePublishCloud}
+              onExportLocal={handleExportLocal}
+              scanning={scanning}
+              publishing={publishing}
+            />
+          ) : null}
 
-        {nav === 'qr' ? (
-          <QrPage
-            settings={settings}
-            gig={gig}
-            currentPin={currentPin}
-            isConnected={cloudConnected}
-            onUpdateGigControls={handleUpdateGigControls}
-            onNotify={notify}
-          />
-        ) : null}
+          {nav === 'qr' ? (
+            <QrPage
+              settings={settings}
+              gig={gig}
+              currentPin={currentPin}
+              isConnected={cloudConnected}
+              onUpdateGigControls={handleUpdateGigControls}
+              onNotify={notify}
+            />
+          ) : null}
 
-        {nav === 'settings' ? (
-          <SettingsPage
-            settings={settings}
-            cloudConnected={cloudConnected}
-            cloudError={cloudError}
-            onSaveSettings={handleSaveSettings}
-            onSaveDjAdminKey={handleSaveDjAdminKey}
-            onNotify={notify}
-          />
-        ) : null}
+          {nav === 'settings' ? (
+            <SettingsPage
+              settings={settings}
+              cloudConnected={cloudConnected}
+              cloudError={cloudError}
+              onSaveSettings={handleSaveSettings}
+              onSaveDjAdminKey={handleSaveDjAdminKey}
+              onNotify={notify}
+            />
+          ) : null}
+        </div>
       </main>
 
       <SourcingDrawer

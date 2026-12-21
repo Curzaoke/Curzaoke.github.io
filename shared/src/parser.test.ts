@@ -7,6 +7,7 @@ import {
   decodeCatalog,
   normalizeForSearch,
   makeTrackId,
+  moderateGuestSubmission,
 } from './index.js';
 
 test('parses standard DiscID - Artist - Title format', () => {
@@ -129,4 +130,47 @@ test('encodes and decodes large compact catalog cleanly', () => {
 
 test('normalizes accents and punctuation for search', () => {
   assert.equal(normalizeForSearch("Beyoncé - Crazy In Love (Feat. Jay-Z)!"), 'beyonce crazy in love feat jay z');
+});
+
+test('moderation blocks severe slurs, leetspeak bypasses, and classic prank names', () => {
+  assert.equal(
+    moderateGuestSubmission({
+      singerName: 'N1gg3r',
+      songTitle: 'Wonderwall',
+      artist: 'Oasis',
+      notes: '',
+      inLibrary: true,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    moderateGuestSubmission({
+      singerName: 'Mike Oxlong',
+      songTitle: 'Sweet Caroline',
+      artist: 'Neil Diamond',
+      notes: '',
+      inLibrary: true,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    moderateGuestSubmission({
+      singerName: 'Nick Gurr',
+      songTitle: 'Dancing Queen',
+      artist: 'ABBA',
+      notes: '',
+      inLibrary: true,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    moderateGuestSubmission({
+      singerName: 'Sarah & Tom',
+      songTitle: 'Mr. Brightside',
+      artist: 'The Killers',
+      notes: 'Key down 1 please!',
+      inLibrary: true,
+    }).allowed,
+    true
+  );
 });

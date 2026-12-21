@@ -24,7 +24,13 @@ const STATUS_META: Record<
   playing: {
     label: 'Up Now — Get Ready!',
     className: 'pill-cyan',
-    icon: <Mic2 size={13} />,
+    icon: (
+      <span className="eq-bars" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+    ),
   },
   done: {
     label: 'Completed',
