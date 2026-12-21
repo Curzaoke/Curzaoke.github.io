@@ -1,0 +1,218 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  XCircle,
+  Sparkles,
+  GripVertical,
+  Youtube,
+  Mic2,
+  Plus,
+  Clock,
+  FolderOpen,
+} from 'lucide-react';
+import type { ResolvedRequest } from '../types';
+
+interface InboxPageProps {
+  pendingRequests: ResolvedRequest[];
+  isConnected: boolean;
+  onApprove: (req: ResolvedRequest) => Promise<void>;
+  onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
+  onOpenSourcing: (req: ResolvedRequest) => void;
+  onAddTestRequest: () => void;
+}
+
+const DECLINE_PRESETS = [
+  'Already sung tonight',
+  'No clean karaoke track available',
+  'Queue full for tonight — try next gig!',
+];
+
+export const InboxPage: React.FC<InboxPageProps> = ({
+  pendingRequests,
+  isConnected,
+  onApprove,
+  onDecline,
+  onOpenSourcing,
+  onAddTestRequest,
+}) => {
+  const [decliningId, setDecliningId] = useState<string | null>(null);
+  const [customReason, setCustomReason] = useState('');
+
+  return (
+    <div className="page-stack">
+      <div className="page-header">
+        <div>
+          <h1>Pending Requests (Approval Gate)</h1>
+          <p className="muted-sm">
+            Review incoming singer requests here before they join your live queue.
+          </p>
+        </div>
+        {!isConnected ? (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onAddTestRequest}>
+            <Plus size={15} /> Add Local Test Request
+          </button>
+        ) : null}
+      </div>
+
+      {pendingRequests.length === 0 ? (
+        <div className="empty-card">
+          <Clock size={34} className="muted-icon" />
+          <h3>Inbox is Clear</h3>
+          <p className="muted-sm">
+            {isConnected
+              ? 'Waiting for guests to scan your QR code and submit karaoke requests.'
+              : 'Enter your DJ Passkey in Settings to receive live guest requests, or click "Add Local Test Request" to test sourcing & Virtual DJ drag-and-drop right now.'}
+          </p>
+        </div>
+      ) : (
+        <div className="request-grid">
+          {pendingRequests.map((req) => {
+            const hasLocal = Boolean(req.localFilePath);
+            const isDeclining = decliningId === req.id;
+
+            return (
+              <div key={req.id} className="request-card">
+                <div className="request-card-top">
+                  <div className="badge-row">
+                    {hasLocal ? (
+                      <span className="pill pill-green">
+                        <CheckCircle2 size={12} /> {req.inLibrary ? 'In Library' : 'Sourced & Ready'}
+                      </span>
+                    ) : (
+                      <span className="pill pill-amber">
+                        <Sparkles size={12} /> Needs Sourcing
+                      </span>
+                    )}
+                    {req.youtubeUrl ? (
+                      <span className="pill pill-rose">
+                        <Youtube size={12} /> YouTube Linked
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="time-label">
+                    {new Date(req.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+
+                <div className="request-song">{req.songTitle}</div>
+                <div className="request-meta">
+                  <span>{req.artist || 'Unknown Artist'}</span>
+                  {req.brand ? <span className="brand-chip">{req.brand}</span> : null}
+                </div>
+
+                <div className="singer-row">
+                  <Mic2 size={14} className="text-accent" />
+                  <strong>{req.singerName}</strong>
+                  {req.notes ? <span className="note-chip">&ldquo;{req.notes}&rdquo;</span> : null}
+                </div>
+
+                {hasLocal ? (
+                  <div className="local-file-strip">
+                    <div
+                      className="drag-pill"
+                      draggable
+                      onDragStart={(e) => {
+                        e.preventDefault();
+                        window.karaokeApi.startDrag(req.localFilePath!);
+                      }}
+                      title="Drag straight onto a Virtual DJ deck or Sidelist"
+                    >
+                      <GripVertical size={14} /> Drag to Virtual DJ
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => window.karaokeApi.revealFile(req.localFilePath!)}
+                    >
+                      <FolderOpen size={13} /> Folder
+                    </button>
+                  </div>
+                ) : null}
+
+                {isDeclining ? (
+                  <div className="decline-box">
+                    <div className="muted-xs" style={{ marginBottom: 6 }}>
+                      Optional note shown to the guest:
+                    </div>
+                    <div className="preset-chips">
+                      {DECLINE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="chip-btn"
+                          onClick={() => {
+                            onDecline(req, preset);
+                            setDecliningId(null);
+                            setCustomReason('');
+                          }}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inline-form" style={{ marginTop: 8 }}>
+                      <input
+                        type="text"
+                        placeholder="Or type custom reason…"
+                        value={customReason}
+                        onChange={(e) => setCustomReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-xs"
+                        onClick={() => {
+                          onDecline(req, customReason.trim());
+                          setDecliningId(null);
+                          setCustomReason('');
+                        }}
+                      >
+                        Confirm Decline
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => setDecliningId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="request-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onApprove(req)}
+                    >
+                      <CheckCircle2 size={15} /> Approve
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onOpenSourcing(req)}
+                    >
+                      <Sparkles size={15} /> {hasLocal ? 'Change Track' : 'Source Track'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-red"
+                      onClick={() => {
+                        setDecliningId(req.id);
+                        setCustomReason('');
+                      }}
+                    >
+                      <XCircle size={15} /> Decline
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

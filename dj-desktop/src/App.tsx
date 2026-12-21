@@ -1,0 +1,539 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Inbox,
+  ListMusic,
+  FolderSearch,
+  QrCode,
+  Settings as SettingsIcon,
+  Mic2,
+  Radio,
+  CheckCircle2,
+} from 'lucide-react';
+import {
+  extensionToFormat,
+  makeTrackId,
+  normalizeForSearch,
+  type GigPublicDoc,
+  type LocalTrack,
+  type SongRequestDoc,
+} from '@karaoke-desk/shared';
+import type { DjSettings, ResolvedRequest } from './types';
+import { playNewRequestChime } from './lib/sound';
+import { InboxPage } from './pages/InboxPage';
+import { QueuePage } from './pages/QueuePage';
+import { LibraryPage } from './pages/LibraryPage';
+import { QrPage } from './pages/QrPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SourcingDrawer } from './components/SourcingDrawer';
+
+type NavTab = 'inbox' | 'queue' | 'library' | 'qr' | 'settings';
+
+export const App: React.FC = () => {
+  const [nav, setNav] = useState<NavTab>('inbox');
+  const [settings, setSettings] = useState<DjSettings | null>(null);
+  const [tracks, setTracks] = useState<LocalTrack[]>([]);
+  const [scannedAt, setScannedAt] = useState('');
+
+  // Cloudflare live booth state
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudError, setCloudError] = useState('');
+  const [gig, setGig] = useState<GigPublicDoc | null>(null);
+  const [currentPin, setCurrentPin] = useState('');
+  const [remoteRequests, setRemoteRequests] = useState<Array<SongRequestDoc & { id: string }>>([]);
+
+  // Local offline test requests (when Cloud URL / DJ Passkey is not connected yet)
+  const [localTestRequests, setLocalTestRequests] = useState<Array<SongRequestDoc & { id: string }>>(
+    []
+  );
+
+  // Map of requestId -> freshly sourced local filePath
+  const [sourcedFileByReq, setSourcedFileByReq] = useState<Record<string, string>>({});
+
+  // UI state
+  const [sourcingRequestId, setSourcingRequestId] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const knownPendingIds = useRef<Set<string>>(new Set());
+  const firstPollCompleted = useRef(false);
+  const activeSearchIds = useRef<Set<string>>(new Set());
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(''), 3800);
+  };
+
+  // Load persisted settings & local library index on boot
+  useEffect(() => {
+    (async () => {
+      const [loadedSettings, loadedIndex] = await Promise.all([
+        window.karaokeApi.getSettings(),
+        window.karaokeApi.getLibraryIndex(),
+      ]);
+      setSettings(loadedSettings);
+      setTracks(loadedIndex.tracks);
+      setScannedAt(loadedIndex.scannedAt);
+    })();
+  }, []);
+
+  const canConnectCloud = Boolean(settings?.cloudAppUrl.trim() && settings?.hasDjAdminKey);
+
+  // Live Cloudflare polling loop (syncs gig, incoming requests, AND guest YouTube search relay)
+  useEffect(() => {
+    if (!canConnectCloud || !settings) {
+      setCloudConnected(false);
+      setCloudError('');
+      setGig(null);
+      setRemoteRequests([]);
+      firstPollCompleted.current = false;
+      return;
+    }
+
+    let cancelled = false;
+
+    const runPoll = async () => {
+      try {
+        const data = await window.karaokeApi.pollCloudBooth();
+        if (cancelled) return;
+        setCloudConnected(true);
+        setCloudError('');
+        setGig(data.gig);
+        setCurrentPin(data.pin);
+        setRemoteRequests(data.requests);
+
+        const pendingNow = data.requests.filter((r) => r.status === 'pending');
+        if (firstPollCompleted.current && settings.playNotificationSound) {
+          const hasNew = pendingNow.some((r) => !knownPendingIds.current.has(r.id));
+          if (hasNew) playNewRequestChime();
+        }
+        knownPendingIds.current = new Set(pendingNow.map((r) => r.id));
+        firstPollCompleted.current = true;
+
+        // Fulfill any pending Guest YouTube Search Relay queries in the background
+        for (const item of data.pendingSearches) {
+          if (activeSearchIds.current.has(item.id)) continue;
+          activeSearchIds.current.add(item.id);
+          window.karaokeApi
+            .searchYouTube(item.query, 6)
+            .then((results) =>
+              window.karaokeApi.completeCloudSearch(item.id, { status: 'done', results })
+            )
+            .catch((err) =>
+              window.karaokeApi.completeCloudSearch(item.id, {
+                status: 'error',
+                error: err instanceof Error ? err.message : 'Search failed',
+              })
+            )
+            .finally(() => {
+              activeSearchIds.current.delete(item.id);
+            });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setCloudConnected(false);
+        setCloudError(err instanceof Error ? err.message : 'Cloud connection error');
+      }
+    };
+
+    // Enable search relay & sync DJ name on initial connect
+    window.karaokeApi
+      .updateCloudGig({ djName: settings.djName, relayOnline: true })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) runPoll();
+      });
+
+    const interval = window.setInterval(runPoll, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [canConnectCloud, settings?.cloudAppUrl, settings?.gigId, settings?.hasDjAdminKey]);
+
+  const trackById = useMemo(() => {
+    const map = new Map<string, LocalTrack>();
+    for (const t of tracks) map.set(t.id, t);
+    return map;
+  }, [tracks]);
+
+  const trackByNormalized = useMemo(() => {
+    const map = new Map<string, LocalTrack>();
+    for (const t of tracks) {
+      map.set(`${normalizeForSearch(t.artist)}|${normalizeForSearch(t.title)}`, t);
+    }
+    return map;
+  }, [tracks]);
+
+  const activeSourceRequests = cloudConnected ? remoteRequests : localTestRequests;
+
+  const resolvedRequests: ResolvedRequest[] = useMemo(() => {
+    return activeSourceRequests.map((req) => {
+      let localFilePath: string | null = sourcedFileByReq[req.id] ?? null;
+      if (!localFilePath && req.trackId) {
+        localFilePath = trackById.get(req.trackId)?.filePath ?? null;
+      }
+      if (!localFilePath) {
+        const key = `${normalizeForSearch(req.artist)}|${normalizeForSearch(req.songTitle)}`;
+        localFilePath = trackByNormalized.get(key)?.filePath ?? null;
+      }
+      return { ...req, localFilePath };
+    });
+  }, [activeSourceRequests, sourcedFileByReq, trackById, trackByNormalized]);
+
+  const pendingRequests = useMemo(
+    () => resolvedRequests.filter((r) => r.status === 'pending'),
+    [resolvedRequests]
+  );
+
+  const activeQueue = useMemo(() => {
+    const playing = resolvedRequests.filter((r) => r.status === 'playing');
+    const approved = resolvedRequests.filter((r) => r.status === 'approved');
+    return [...playing, ...approved];
+  }, [resolvedRequests]);
+
+  const historyRequests = useMemo(
+    () =>
+      resolvedRequests
+        .filter((r) => r.status === 'done' || r.status === 'declined')
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [resolvedRequests]
+  );
+
+  const activeSourcingRequest = useMemo(
+    () => resolvedRequests.find((r) => r.id === sourcingRequestId) ?? null,
+    [resolvedRequests, sourcingRequestId]
+  );
+
+  const handleSaveSettings = async (partial: Partial<DjSettings>) => {
+    const updated = await window.karaokeApi.saveSettings(partial);
+    setSettings(updated);
+    if (cloudConnected && partial.djName) {
+      await window.karaokeApi.updateCloudGig({ djName: updated.djName }).catch(() => {});
+    }
+  };
+
+  const handleSaveDjAdminKey = async (key: string) => {
+    const res = await window.karaokeApi.saveDjAdminKey(key);
+    setSettings((prev) => (prev ? { ...prev, hasDjAdminKey: res.hasDjAdminKey } : prev));
+  };
+
+  const handleScan = async () => {
+    if (!settings) return;
+    setScanning(true);
+    try {
+      const res = await window.karaokeApi.scanLibrary(settings.libraryFolders);
+      setTracks(res.tracks);
+      setScannedAt(res.scannedAt);
+      notify(
+        `Scanned ${res.tracks.length.toLocaleString()} karaoke tracks in ${(res.durationMs / 1000).toFixed(1)}s.`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Scan failed.');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handlePublishCloud = async () => {
+    setPublishing(true);
+    try {
+      const res = await window.karaokeApi.publishCloud();
+      notify(
+        `Published ${res.totalTracks.toLocaleString()} songs live to Cloudflare (${Math.round(
+          res.bytes / 1024
+        )} KB)!`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Publish failed.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleExportLocal = async () => {
+    const res = await window.karaokeApi.exportCatalog();
+    if (!res.canceled) {
+      notify(`Exported ${res.totalTracks?.toLocaleString() ?? 0} tracks to ${res.filePath}`);
+    }
+  };
+
+  const mutateRequest = async (
+    req: ResolvedRequest,
+    updates: Partial<
+      Pick<SongRequestDoc, 'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'>
+    >
+  ) => {
+    if (cloudConnected) {
+      const res = await window.karaokeApi.updateCloudRequest(req.id, updates);
+      if (res.request) {
+        setRemoteRequests((prev) => prev.map((r) => (r.id === req.id ? res.request : r)));
+      }
+    } else {
+      setLocalTestRequests((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, ...updates, updatedAt: Date.now() } : r))
+      );
+    }
+  };
+
+  const handleApprove = async (req: ResolvedRequest) => {
+    await mutateRequest(req, { status: 'approved', djNote: '' });
+    notify(`Approved "${req.songTitle}" for ${req.singerName}.`);
+  };
+
+  const handleDecline = async (req: ResolvedRequest, reason: string) => {
+    await mutateRequest(req, { status: 'declined', djNote: reason });
+    notify(`Declined "${req.songTitle}".`);
+  };
+
+  const handleDeleteRequest = async (req: ResolvedRequest) => {
+    if (cloudConnected) {
+      await window.karaokeApi.deleteCloudRequest(req.id);
+      setRemoteRequests((prev) => prev.filter((r) => r.id !== req.id));
+    } else {
+      setLocalTestRequests((prev) => prev.filter((r) => r.id !== req.id));
+    }
+  };
+
+  const handleAttachLocalFile = async (
+    req: ResolvedRequest,
+    filePath: string,
+    youtubeUrl?: string
+  ) => {
+    setSourcedFileByReq((prev) => ({ ...prev, [req.id]: filePath }));
+    const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
+    const newTrack: LocalTrack = {
+      id: makeTrackId(req.artist || 'Karaoke', req.songTitle, '', filePath),
+      artist: req.artist || 'Unknown Artist',
+      title: req.songTitle,
+      brand: 'Sourced',
+      discId: '',
+      format: extensionToFormat(ext),
+      filePath,
+      fileSizeBytes: 0,
+      modifiedAt: Date.now(),
+    };
+    const updatedIdx = await window.karaokeApi.addSourcedTrack(newTrack);
+    setTracks(updatedIdx.tracks);
+
+    await mutateRequest(req, {
+      inLibrary: true,
+      trackId: newTrack.id,
+      ...(youtubeUrl ? { youtubeUrl } : {}),
+    });
+    notify('Local track linked & ready to drag into Virtual DJ!');
+  };
+
+  const handleAddTestRequest = () => {
+    const sampleSongs = [
+      { artist: 'Chappell Roan', title: 'Pink Pony Club', singer: 'Hannah', inLib: false },
+      { artist: 'Queen', title: 'Bohemian Rhapsody', singer: 'Dave', inLib: true },
+      { artist: 'The Killers', title: 'Mr. Brightside', singer: 'Sarah & Tom', inLib: false },
+    ];
+    const pick = sampleSongs[localTestRequests.length % sampleSongs.length];
+    const matched = tracks.find(
+      (t) =>
+        normalizeForSearch(t.title) === normalizeForSearch(pick.title) ||
+        (pick.inLib && tracks.length > 0)
+    );
+
+    const req: SongRequestDoc & { id: string } = {
+      id: `local_${Date.now()}`,
+      guestUid: 'local_tester',
+      singerName: pick.singer,
+      songTitle: matched ? matched.title : pick.title,
+      artist: matched ? matched.artist : pick.artist,
+      trackId: matched ? matched.id : null,
+      brand: matched ? matched.brand : '',
+      inLibrary: Boolean(matched),
+      youtubeUrl: '',
+      youtubeTitle: '',
+      notes: 'Sample test request',
+      pin: '',
+      status: 'pending',
+      djNote: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setLocalTestRequests((prev) => [...prev, req]);
+    if (settings?.playNotificationSound) playNewRequestChime();
+  };
+
+  const handleUpdateGigControls = async (updates: {
+    acceptingRequests?: boolean;
+    pinRequired?: boolean;
+    pin?: string;
+    venueName?: string;
+    relayOnline?: boolean;
+  }) => {
+    if (!settings) return;
+    if (updates.venueName !== undefined) {
+      await handleSaveSettings({ venueName: updates.venueName });
+    }
+    if (!cloudConnected) return;
+    const res = await window.karaokeApi.updateCloudGig(updates);
+    setGig(res.gig);
+    setCurrentPin(res.pin);
+  };
+
+  if (!settings) {
+    return <div className="boot-screen">Loading Karaoke Desk…</div>;
+  }
+
+  return (
+    <div className="desktop-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+          <div>
+            <div className="brand-name">{settings.djName}</div>
+            <div className="brand-tagline">Curzaoke Collection</div>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          <button
+            type="button"
+            className={`nav-item ${nav === 'inbox' ? 'active' : ''}`}
+            onClick={() => setNav('inbox')}
+          >
+            <Inbox size={17} />
+            <span>Requests Inbox</span>
+            {pendingRequests.length > 0 ? (
+              <span className="nav-badge nav-badge-amber">{pendingRequests.length}</span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${nav === 'queue' ? 'active' : ''}`}
+            onClick={() => setNav('queue')}
+          >
+            <ListMusic size={17} />
+            <span>Approved Queue</span>
+            {activeQueue.length > 0 ? (
+              <span className="nav-badge">{activeQueue.length}</span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${nav === 'library' ? 'active' : ''}`}
+            onClick={() => setNav('library')}
+          >
+            <FolderSearch size={17} />
+            <span>Library &amp; Scan</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${nav === 'qr' ? 'active' : ''}`}
+            onClick={() => setNav('qr')}
+          >
+            <QrCode size={17} />
+            <span>QR &amp; Gig Controls</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${nav === 'settings' ? 'active' : ''}`}
+            onClick={() => setNav('settings')}
+          >
+            <SettingsIcon size={17} />
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="status-card">
+            <div className="label-inline">
+              <Radio size={14} className={cloudConnected ? 'text-green' : 'muted-icon'} />
+              <strong>{cloudConnected ? 'Cloud Live Connected' : 'Local / Offline Mode'}</strong>
+            </div>
+            <div className="muted-xs">
+              {cloudError
+                ? cloudError
+                : `${tracks.length.toLocaleString()} local tracks indexed`}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main className="workspace">
+        {nav === 'inbox' ? (
+          <InboxPage
+            pendingRequests={pendingRequests}
+            isConnected={cloudConnected}
+            onApprove={handleApprove}
+            onDecline={handleDecline}
+            onOpenSourcing={(req) => setSourcingRequestId(req.id)}
+            onAddTestRequest={handleAddTestRequest}
+          />
+        ) : null}
+
+        {nav === 'queue' ? (
+          <QueuePage
+            activeQueue={activeQueue}
+            historyRequests={historyRequests}
+            onSetStatus={(req, status) => mutateRequest(req, { status })}
+            onDelete={handleDeleteRequest}
+            onOpenSourcing={(req) => setSourcingRequestId(req.id)}
+            onNotify={notify}
+          />
+        ) : null}
+
+        {nav === 'library' ? (
+          <LibraryPage
+            settings={settings}
+            tracks={tracks}
+            scannedAt={scannedAt}
+            onUpdateFolders={(folders) => handleSaveSettings({ libraryFolders: folders })}
+            onScan={handleScan}
+            onPublishCloud={handlePublishCloud}
+            onExportLocal={handleExportLocal}
+            scanning={scanning}
+            publishing={publishing}
+          />
+        ) : null}
+
+        {nav === 'qr' ? (
+          <QrPage
+            settings={settings}
+            gig={gig}
+            currentPin={currentPin}
+            isConnected={cloudConnected}
+            onUpdateGigControls={handleUpdateGigControls}
+            onNotify={notify}
+          />
+        ) : null}
+
+        {nav === 'settings' ? (
+          <SettingsPage
+            settings={settings}
+            cloudConnected={cloudConnected}
+            cloudError={cloudError}
+            onSaveSettings={handleSaveSettings}
+            onSaveDjAdminKey={handleSaveDjAdminKey}
+            onNotify={notify}
+          />
+        ) : null}
+      </main>
+
+      <SourcingDrawer
+        request={activeSourcingRequest}
+        watchedRequestsDir={settings.watchedRequestsDir}
+        hasCommandTemplate={Boolean(settings.sourcingCommandTemplate.trim())}
+        onClose={() => setSourcingRequestId(null)}
+        onAttachLocalFile={handleAttachLocalFile}
+        onApprove={handleApprove}
+      />
+
+      {toast ? (
+        <div className="toast">
+          <CheckCircle2 size={15} />
+          <span>{toast}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+};

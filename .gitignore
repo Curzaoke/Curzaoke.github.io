@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.cloudflare/
+*.log
+.env
+.env.local
+.env.*.local
+dj-desktop/out/
+guest-web/dist/
+shared/dist/
+.DS_Store
+Thumbs.db

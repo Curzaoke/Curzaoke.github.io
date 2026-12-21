@@ -1,0 +1,21 @@
+{
+  "name": "karaoke-desk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Karaoke DJ Companion (Windows/Electron) & Guest Request Web App (GitHub Pages + Firebase) built to work alongside Virtual DJ",
+  "workspaces": [
+    "shared",
+    "guest-web",
+    "dj-desktop"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=shared run build",
+    "build:web": "npm --workspace=guest-web run build",
+    "build:desktop": "npm --workspace=dj-desktop run build",
+    "build": "npm run build:shared && npm run build:web && npm run build:desktop",
+    "dev:web": "npm --workspace=guest-web run dev",
+    "dev:desktop": "npm --workspace=dj-desktop run dev",
+    "dist:win": "npm run build:shared && npm --workspace=dj-desktop run dist:win",
+    "test": "npm --workspace=shared run test"
+  }
+}

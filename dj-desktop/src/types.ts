@@ -1,0 +1,104 @@
+import type {
+  GigPublicDoc,
+  LocalTrack,
+  SongRequestDoc,
+  YouTubeSearchResult,
+} from '@karaoke-desk/shared';
+
+export interface DjSettings {
+  djName: string;
+  venueName: string;
+  gigId: string;
+  cloudAppUrl: string;
+  guestPublicUrl: string;
+  libraryFolders: string[];
+  watchedRequestsDir: string;
+  sourcingCommandTemplate: string;
+  playNotificationSound: boolean;
+  hasDjAdminKey?: boolean;
+}
+
+export interface StoredLibraryIndex {
+  scannedAt: string;
+  tracks: LocalTrack[];
+}
+
+export interface ScanResult {
+  tracks: LocalTrack[];
+  scannedFolders: number;
+  skippedErrors: number;
+  durationMs: number;
+  formatCounts: Record<string, number>;
+  scannedAt: string;
+}
+
+export interface BoothPollResponse {
+  gig: GigPublicDoc;
+  pin: string;
+  requests: Array<SongRequestDoc & { id: string }>;
+  pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
+}
+
+export interface KaraokeDesktopApi {
+  getSettings: () => Promise<DjSettings>;
+  saveSettings: (partial: Partial<DjSettings>) => Promise<DjSettings>;
+  saveDjAdminKey: (key: string) => Promise<{ hasDjAdminKey: boolean }>;
+  getLibraryIndex: () => Promise<StoredLibraryIndex>;
+  pickFolder: () => Promise<string | null>;
+  pickTrackFile: () => Promise<string | null>;
+  scanLibrary: (folders?: string[]) => Promise<ScanResult>;
+  exportCatalog: () => Promise<{ canceled: boolean; filePath?: string; totalTracks?: number }>;
+  publishCloud: () => Promise<{
+    ok: boolean;
+    totalTracks: number;
+    bytes: number;
+    updatedAt: string;
+  }>;
+  pollCloudBooth: () => Promise<BoothPollResponse>;
+  updateCloudGig: (updates: {
+    djName?: string;
+    venueName?: string;
+    acceptingRequests?: boolean;
+    pinRequired?: boolean;
+    pin?: string;
+    relayOnline?: boolean;
+  }) => Promise<{ gig: GigPublicDoc; pin: string }>;
+  updateCloudRequest: (
+    requestId: string,
+    updates: Partial<
+      Pick<
+        SongRequestDoc,
+        'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'
+      >
+    >
+  ) => Promise<{ request: SongRequestDoc & { id: string } }>;
+  deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  completeCloudSearch: (
+    searchId: string,
+    payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
+  ) => Promise<{ ok: boolean }>;
+  searchYouTube: (query: string, limit?: number) => Promise<YouTubeSearchResult[]>;
+  runSourcingHook: (payload: {
+    requestId: string;
+    url: string;
+    artist: string;
+    title: string;
+  }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
+  onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
+  startDrag: (filePath: string) => void;
+  revealFile: (filePath: string) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  copyText: (text: string) => Promise<void>;
+  addSourcedTrack: (track: LocalTrack) => Promise<StoredLibraryIndex>;
+}
+
+declare global {
+  interface Window {
+    karaokeApi: KaraokeDesktopApi;
+  }
+}
+
+export interface ResolvedRequest extends SongRequestDoc {
+  id: string;
+  localFilePath: string | null;
+}

@@ -1,0 +1,212 @@
+import React, { useState } from 'react';
+import { Save, FolderOpen, KeyRound, CheckCircle2, Cloud } from 'lucide-react';
+import type { DjSettings } from '../types';
+
+interface SettingsPageProps {
+  settings: DjSettings;
+  cloudConnected: boolean;
+  cloudError: string;
+  onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
+  onSaveDjAdminKey: (key: string) => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+const DEFAULT_YTDLP_TEMPLATE =
+  'yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]" -o "{outputDir}/{safeName}.%(ext)s" "{url}"';
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  settings,
+  cloudConnected,
+  cloudError,
+  onSaveSettings,
+  onSaveDjAdminKey,
+  onNotify,
+}) => {
+  const [djName, setDjName] = useState(settings.djName);
+  const [gigId, setGigId] = useState(settings.gigId);
+  const [cloudAppUrl, setCloudAppUrl] = useState(settings.cloudAppUrl);
+  const [guestPublicUrl, setGuestPublicUrl] = useState(settings.guestPublicUrl);
+  const [djKeyInput, setDjKeyInput] = useState('');
+  const [watchedRequestsDir, setWatchedRequestsDir] = useState(settings.watchedRequestsDir);
+  const [sourcingCommandTemplate, setSourcingCommandTemplate] = useState(
+    settings.sourcingCommandTemplate
+  );
+  const [playNotificationSound, setPlayNotificationSound] = useState(
+    settings.playNotificationSound
+  );
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onSaveSettings({
+      djName: djName.trim() || 'Curzaoke',
+      gigId: gigId.trim() || 'main',
+      cloudAppUrl: cloudAppUrl.trim().replace(/\/+$/, ''),
+      guestPublicUrl: guestPublicUrl.trim().replace(/\/+$/, ''),
+      watchedRequestsDir: watchedRequestsDir.trim(),
+      sourcingCommandTemplate: sourcingCommandTemplate.trim(),
+      playNotificationSound,
+    });
+
+    if (djKeyInput.trim()) {
+      await onSaveDjAdminKey(djKeyInput.trim());
+      setDjKeyInput('');
+    }
+    onNotify('Settings saved.');
+  };
+
+  const handlePickWatchedDir = async () => {
+    const dir = await window.karaokeApi.pickFolder();
+    if (dir) setWatchedRequestsDir(dir);
+  };
+
+  return (
+    <div className="page-stack">
+      <div className="page-header">
+        <div>
+          <h1>Settings &amp; Integrations</h1>
+          <p className="muted-sm">
+            Connect to your live Cloudflare Songbook &amp; Request Server, Virtual DJ watched
+            folder, and optional local sourcing hook.
+          </p>
+        </div>
+        {cloudConnected ? (
+          <span className="pill pill-green">
+            <CheckCircle2 size={13} /> Cloud Connected
+          </span>
+        ) : (
+          <span className="pill pill-amber">Not Connected</span>
+        )}
+      </div>
+
+      {cloudError ? <div className="alert alert-red">Connection status: {cloudError}</div> : null}
+
+      <form onSubmit={handleSave} className="stack-lg">
+        <div className="two-col">
+          <div className="panel stack-md">
+            <div className="label-inline">
+              <Cloud size={17} className="text-accent" />
+              <h3 style={{ margin: 0 }}>Cloudflare Live Songbook &amp; Requests</h3>
+            </div>
+
+            <label className="field">
+              <span>DJ / Show Name</span>
+              <input
+                type="text"
+                value={djName}
+                onChange={(e) => setDjName(e.target.value)}
+                placeholder="e.g. DJ Mike Karaoke"
+              />
+            </label>
+
+            <label className="field">
+              <span>Guest Public QR Link (GitHub Pages)</span>
+              <input
+                type="url"
+                value={guestPublicUrl}
+                onChange={(e) => setGuestPublicUrl(e.target.value)}
+                placeholder="https://curzaoke.github.io"
+              />
+            </label>
+
+            <label className="field">
+              <span>Cloudflare Backend API URL</span>
+              <input
+                type="url"
+                value={cloudAppUrl}
+                onChange={(e) => setCloudAppUrl(e.target.value)}
+                placeholder="https://curzaoke.oxtailnightmare.workers.dev"
+              />
+            </label>
+
+            <label className="field">
+              <span className="label-inline">
+                <KeyRound size={13} /> DJ Passkey (Encrypted locally with Windows DPAPI)
+              </span>
+              <input
+                type="password"
+                value={djKeyInput}
+                onChange={(e) => setDjKeyInput(e.target.value)}
+                placeholder={
+                  settings.hasDjAdminKey
+                    ? '•••••••• (Saved securely — enter new passkey to change)'
+                    : 'Paste your DJ Passkey here'
+                }
+              />
+            </label>
+
+            <label className="field">
+              <span>Gig Room ID (default: main)</span>
+              <input
+                type="text"
+                value={gigId}
+                onChange={(e) => setGigId(e.target.value)}
+                placeholder="main"
+              />
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={playNotificationSound}
+                onChange={(e) => setPlayNotificationSound(e.target.checked)}
+              />
+              <span>Play subtle chime when a new guest request arrives</span>
+            </label>
+          </div>
+
+          <div className="panel stack-md">
+            <h3>Virtual DJ &amp; Local Sourcing Hook</h3>
+            <label className="field">
+              <span>Virtual DJ Watched Requests Folder</span>
+              <div className="inline-form">
+                <input
+                  type="text"
+                  value={watchedRequestsDir}
+                  onChange={(e) => setWatchedRequestsDir(e.target.value)}
+                  placeholder="D:\Karaoke\_New Requests"
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handlePickWatchedDir}
+                >
+                  <FolderOpen size={14} /> Browse
+                </button>
+              </div>
+              <span className="muted-xs">
+                Pin this folder in Virtual DJ&apos;s browser so newly sourced tracks appear
+                instantly.
+              </span>
+            </label>
+
+            <label className="field">
+              <span>Configurable Local Sourcing Command Template (Optional)</span>
+              <textarea
+                rows={4}
+                value={sourcingCommandTemplate}
+                onChange={(e) => setSourcingCommandTemplate(e.target.value)}
+              />
+              <span className="muted-xs">
+                Placeholders: <code>{'{url}'}</code>, <code>{'{outputDir}'}</code>,{' '}
+                <code>{'{artist}'}</code>, <code>{'{title}'}</code>, <code>{'{safeName}'}</code>.
+                <button
+                  type="button"
+                  className="link-inline"
+                  onClick={() => setSourcingCommandTemplate(DEFAULT_YTDLP_TEMPLATE)}
+                >
+                  Reset to yt-dlp template
+                </button>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div className="row-end">
+          <button type="submit" className="btn btn-primary">
+            <Save size={16} /> Save Settings
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

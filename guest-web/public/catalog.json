@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "djName": "Curzaoke",
+  "updatedAt": "2026-12-21T17:00:00.000Z",
+  "totalTracks": 12,
+  "tracks": [
+    ["demo01", "ABBA", "Dancing Queen", "Sunfly"],
+    ["demo02", "Adele", "Rolling in the Deep", "Sound Choice"],
+    ["demo03", "Bon Jovi", "Livin' on a Prayer", "Sunfly"],
+    ["demo04", "Fleetwood Mac", "Dreams", "Karaoke Version"],
+    ["demo05", "Journey", "Don't Stop Believin'", "Sound Choice"],
+    ["demo06", "Neil Diamond", "Sweet Caroline", "Sunfly"],
+    ["demo07", "Oasis", "Wonderwall", "Zoom"],
+    ["demo08", "Queen", "Bohemian Rhapsody", "Sound Choice"],
+    ["demo09", "Queen", "Don't Stop Me Now", "Sunfly"],
+    ["demo10", "Robbie Williams", "Angels", "Sunfly"],
+    ["demo11", "The Killers", "Mr. Brightside", "KaraFun"],
+    ["demo12", "Whitney Houston", "I Wanna Dance with Somebody", "Sound Choice"]
+  ]
+}

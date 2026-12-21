@@ -1,0 +1,29 @@
+{
+  "name": "@karaoke-desk/guest-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "cf:build": "tsc -b && cloudflare build",
+    "cf:deploy": "tsc -b && cloudflare deploy",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@karaoke-desk/shared": "1.0.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.1",
+    "@cloudflare/workers-types": "^4.20260301.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^5.2.0",
+    "cf": "^1.2.0",
+    "typescript": "^5.8.2",
+    "vite": "^7.3.8"
+  }
+}

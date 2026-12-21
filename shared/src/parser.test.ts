@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseKaraokeFilename,
+  deduplicateKaraokeFiles,
+  encodeCatalog,
+  decodeCatalog,
+  normalizeForSearch,
+  makeTrackId,
+} from './index.js';
+
+test('parses standard DiscID - Artist - Title format', () => {
+  const res = parseKaraokeFilename('SC8123-04 - Queen - Bohemian Rhapsody');
+  assert.equal(res.discId, 'SC8123-04');
+  assert.equal(res.brand, 'Sound Choice');
+  assert.equal(res.artist, 'Queen');
+  assert.equal(res.title, 'Bohemian Rhapsody');
+});
+
+test('parses Artist - Title [Brand] and strips karaoke noise tags', () => {
+  const res = parseKaraokeFilename('Whitney Houston - I Will Always Love You [Sunfly] (HD)');
+  assert.equal(res.artist, 'Whitney Houston');
+  assert.equal(res.title, 'I Will Always Love You');
+  assert.equal(res.brand, 'Sunfly');
+});
+
+test('parses Artist - Title - DiscID format', () => {
+  const res = parseKaraokeFilename('Fleetwood Mac - Dreams - SF104-02');
+  assert.equal(res.artist, 'Fleetwood Mac');
+  assert.equal(res.title, 'Dreams');
+  assert.equal(res.discId, 'SF104-02');
+  assert.equal(res.brand, 'Sunfly');
+});
+
+test('preserves meaningful song parentheticals while stripping karaoke tag', () => {
+  const res = parseKaraokeFilename('Adele - Hello (Acoustic) [Karaoke]');
+  assert.equal(res.artist, 'Adele');
+  assert.equal(res.title, 'Hello (Acoustic)');
+});
+
+test('falls back to parent folder name for Artist when no separator exists', () => {
+  const res = parseKaraokeFilename('Mr Brightside', 'The Killers');
+  assert.equal(res.artist, 'The Killers');
+  assert.equal(res.title, 'Mr Brightside');
+});
+
+test('deduplicates mp3+cdg pairs and ignores standalone mp3 or orphan cdg', () => {
+  const entries = deduplicateKaraokeFiles([
+    {
+      fullPath: 'D:\\Karaoke\\Queen - Don\'t Stop Me Now.mp3',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: "Queen - Don't Stop Me Now",
+      ext: '.mp3',
+      sizeBytes: 4_000_000,
+      modifiedAt: 1000,
+    },
+    {
+      fullPath: 'D:\\Karaoke\\Queen - Don\'t Stop Me Now.cdg',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: "Queen - Don't Stop Me Now",
+      ext: '.cdg',
+      sizeBytes: 1_200_000,
+      modifiedAt: 1005,
+    },
+    {
+      fullPath: 'D:\\Karaoke\\Regular Song Not Karaoke.mp3',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: 'Regular Song Not Karaoke',
+      ext: '.mp3',
+      sizeBytes: 3_000_000,
+      modifiedAt: 1000,
+    },
+    {
+      fullPath: 'D:\\Karaoke\\Orphan.cdg',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: 'Orphan',
+      ext: '.cdg',
+      sizeBytes: 500_000,
+      modifiedAt: 1000,
+    },
+    {
+      fullPath: 'D:\\Karaoke\\ABBA - Dancing Queen.zip',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: 'ABBA - Dancing Queen',
+      ext: '.zip',
+      sizeBytes: 5_000_000,
+      modifiedAt: 2000,
+    },
+    {
+      fullPath: 'D:\\Karaoke\\Journey - Don\'t Stop Believin.mp4',
+      dirPath: 'D:\\Karaoke',
+      parentFolderName: 'Karaoke',
+      baseName: "Journey - Don't Stop Believin",
+      ext: '.mp4',
+      sizeBytes: 25_000_000,
+      modifiedAt: 3000,
+    },
+  ]);
+
+  assert.equal(entries.length, 3);
+  const cdgEntry = entries.find((e) => e.format === 'mp3+cdg');
+  assert.ok(cdgEntry);
+  assert.equal(cdgEntry.filePath.endsWith('.mp3'), true);
+  assert.equal(cdgEntry.companionPath?.endsWith('.cdg'), true);
+  assert.equal(cdgEntry.sizeBytes, 5_200_000);
+});
+
+test('encodes and decodes large compact catalog cleanly', () => {
+  const tracks = Array.from({ length: 5000 }, (_, i) => ({
+    id: makeTrackId(`Artist ${i}`, `Song ${i}`, '', `path/${i}`),
+    artist: `Artist ${i}`,
+    title: `Song ${i}`,
+    brand: i % 2 === 0 ? 'Sunfly' : '',
+  }));
+
+  const encoded = encodeCatalog(tracks, 'DJ Mike Karaoke', '2026-12-21T17:00:00Z');
+  const json = JSON.stringify(encoded);
+  const decoded = decodeCatalog(JSON.parse(json));
+
+  assert.equal(decoded.djName, 'DJ Mike Karaoke');
+  assert.equal(decoded.totalTracks, 5000);
+  assert.equal(decoded.tracks.length, 5000);
+});
+
+test('normalizes accents and punctuation for search', () => {
+  assert.equal(normalizeForSearch("Beyoncé - Crazy In Love (Feat. Jay-Z)!"), 'beyonce crazy in love feat jay z');
+});

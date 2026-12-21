@@ -1,0 +1,173 @@
+import {
+  decodeCatalog,
+  type DecodedCatalog,
+  type GigPublicDoc,
+  type SongRequestDoc,
+  type YouTubeSearchResult,
+} from '@karaoke-desk/shared';
+
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || '').replace(
+  /\/+$/,
+  ''
+);
+
+export function getGigIdFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  const fromQuery = params.get('gig')?.trim();
+  if (fromQuery && /^[a-zA-Z0-9_-]{1,40}$/.test(fromQuery)) {
+    return fromQuery;
+  }
+  return (import.meta.env.VITE_DEFAULT_GIG_ID as string | undefined)?.trim() || 'main';
+}
+
+export function getOrCreateGuestUid(): string {
+  const existing = localStorage.getItem('kd_guest_uid');
+  if (existing && existing.length >= 8) return existing;
+  const fresh =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `guest_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem('kd_guest_uid', fresh);
+  return fresh;
+}
+
+function apiUrl(path: string, gigId: string, extraParams?: Record<string, string>): string {
+  const params = new URLSearchParams({ gig: gigId, ...extraParams });
+  return `${API_BASE}${path}?${params.toString()}`;
+}
+
+export async function fetchCatalog(gigId: string): Promise<DecodedCatalog> {
+  // Prefer the live DJ-published KV catalog from the Cloudflare Worker
+  try {
+    const liveRes = await fetch(apiUrl('/api/catalog', gigId, { v: String(Date.now()) }));
+    if (liveRes.ok) {
+      const raw = await liveRes.json();
+      return decodeCatalog(raw);
+    }
+  } catch {
+    // fall through to bundled static demo catalog
+  }
+
+  const fallbackRes = await fetch(`./catalog.json?v=${Date.now()}`);
+  if (!fallbackRes.ok) {
+    throw new Error(`Could not load songbook (HTTP ${fallbackRes.status})`);
+  }
+  return decodeCatalog(await fallbackRes.json());
+}
+
+export async function fetchGigStatus(gigId: string): Promise<GigPublicDoc> {
+  const res = await fetch(apiUrl('/api/gig', gigId));
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { gig: GigPublicDoc };
+  return data.gig;
+}
+
+export async function fetchMyRequests(
+  gigId: string,
+  guestUid: string
+): Promise<SongRequestDoc[]> {
+  const res = await fetch(apiUrl('/api/requests', gigId), {
+    headers: { 'X-Guest-Uid': guestUid },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { requests: SongRequestDoc[] };
+  return data.requests ?? [];
+}
+
+export interface SubmitRequestInput {
+  guestUid: string;
+  singerName: string;
+  songTitle: string;
+  artist: string;
+  trackId: string | null;
+  brand: string;
+  inLibrary: boolean;
+  youtubeUrl: string;
+  youtubeTitle: string;
+  notes: string;
+  pin: string;
+}
+
+export async function submitSongRequest(
+  gigId: string,
+  input: SubmitRequestInput
+): Promise<SongRequestDoc> {
+  const res = await fetch(apiUrl('/api/requests', gigId), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Guest-Uid': input.guestUid,
+    },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    request?: SongRequestDoc;
+    error?: string;
+  };
+  if (!res.ok || !data.request) {
+    throw new Error(data.error || `Could not submit request (HTTP ${res.status})`);
+  }
+  return data.request;
+}
+
+export async function cancelPendingRequest(
+  gigId: string,
+  requestId: string,
+  guestUid: string
+): Promise<void> {
+  const res = await fetch(apiUrl(`/api/requests/${encodeURIComponent(requestId)}`, gigId), {
+    method: 'DELETE',
+    headers: { 'X-Guest-Uid': guestUid },
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Could not cancel request.');
+  }
+}
+
+export async function searchYouTubeViaRelay(
+  gigId: string,
+  guestUid: string,
+  query: string,
+  timeoutMs = 13_000
+): Promise<YouTubeSearchResult[]> {
+  const createRes = await fetch(apiUrl('/api/searches', gigId), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Guest-Uid': guestUid,
+    },
+    body: JSON.stringify({ guestUid, query: query.trim() }),
+  });
+
+  const created = (await createRes.json().catch(() => ({}))) as {
+    id?: string;
+    error?: string;
+  };
+  if (!createRes.ok || !created.id) {
+    throw new Error(created.error || 'Live YouTube search is currently unavailable.');
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => window.setTimeout(r, 650));
+    const pollRes = await fetch(apiUrl(`/api/searches/${encodeURIComponent(created.id)}`, gigId), {
+      headers: { 'X-Guest-Uid': guestUid },
+    });
+    if (!pollRes.ok) continue;
+    const pollData = (await pollRes.json()) as {
+      status: string;
+      results?: YouTubeSearchResult[];
+      error?: string;
+    };
+    if (pollData.status === 'done') {
+      return pollData.results ?? [];
+    }
+    if (pollData.status === 'error') {
+      throw new Error(pollData.error || 'Search failed.');
+    }
+  }
+
+  throw new Error('DJ search relay timed out. You can still submit the song manually below!');
+}

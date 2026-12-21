@@ -1,0 +1,97 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  GigPublicDoc,
+  LocalTrack,
+  SongRequestDoc,
+  YouTubeSearchResult,
+} from '@karaoke-desk/shared';
+import type { DjSettings, StoredLibraryIndex } from './store';
+import type { ScanResult } from './scanner';
+import type { BoothPollResponse } from './cloudClient';
+
+export interface KaraokeDesktopApi {
+  getSettings: () => Promise<DjSettings>;
+  saveSettings: (partial: Partial<DjSettings>) => Promise<DjSettings>;
+  saveDjAdminKey: (key: string) => Promise<{ hasDjAdminKey: boolean }>;
+  getLibraryIndex: () => Promise<StoredLibraryIndex>;
+  pickFolder: () => Promise<string | null>;
+  pickTrackFile: () => Promise<string | null>;
+  scanLibrary: (folders?: string[]) => Promise<ScanResult & { scannedAt: string }>;
+  exportCatalog: () => Promise<{ canceled: boolean; filePath?: string; totalTracks?: number }>;
+  publishCloud: () => Promise<{
+    ok: boolean;
+    totalTracks: number;
+    bytes: number;
+    updatedAt: string;
+  }>;
+  pollCloudBooth: () => Promise<BoothPollResponse>;
+  updateCloudGig: (updates: {
+    djName?: string;
+    venueName?: string;
+    acceptingRequests?: boolean;
+    pinRequired?: boolean;
+    pin?: string;
+    relayOnline?: boolean;
+  }) => Promise<{ gig: GigPublicDoc; pin: string }>;
+  updateCloudRequest: (
+    requestId: string,
+    updates: Partial<
+      Pick<
+        SongRequestDoc,
+        'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'
+      >
+    >
+  ) => Promise<{ request: SongRequestDoc & { id: string } }>;
+  deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  completeCloudSearch: (
+    searchId: string,
+    payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
+  ) => Promise<{ ok: boolean }>;
+  searchYouTube: (query: string, limit?: number) => Promise<YouTubeSearchResult[]>;
+  runSourcingHook: (payload: {
+    requestId: string;
+    url: string;
+    artist: string;
+    title: string;
+  }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
+  onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
+  startDrag: (filePath: string) => void;
+  revealFile: (filePath: string) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  copyText: (text: string) => Promise<void>;
+  addSourcedTrack: (track: LocalTrack) => Promise<StoredLibraryIndex>;
+}
+
+const api: KaraokeDesktopApi = {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
+  saveDjAdminKey: (key) => ipcRenderer.invoke('settings:saveDjAdminKey', key),
+  getLibraryIndex: () => ipcRenderer.invoke('library:getIndex'),
+  pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  pickTrackFile: () => ipcRenderer.invoke('dialog:pickTrackFile'),
+  scanLibrary: (folders) => ipcRenderer.invoke('library:scan', folders),
+  exportCatalog: () => ipcRenderer.invoke('library:exportCatalog'),
+  publishCloud: () => ipcRenderer.invoke('library:publishCloud'),
+  pollCloudBooth: () => ipcRenderer.invoke('cloud:poll'),
+  updateCloudGig: (updates) => ipcRenderer.invoke('cloud:updateGig', updates),
+  updateCloudRequest: (requestId, updates) =>
+    ipcRenderer.invoke('cloud:updateRequest', requestId, updates),
+  deleteCloudRequest: (requestId) => ipcRenderer.invoke('cloud:deleteRequest', requestId),
+  completeCloudSearch: (searchId, payload) =>
+    ipcRenderer.invoke('cloud:completeSearch', searchId, payload),
+  searchYouTube: (query, limit) => ipcRenderer.invoke('youtube:search', query, limit),
+  runSourcingHook: (payload) => ipcRenderer.invoke('hook:run', payload),
+  onHookLog: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, data: { requestId: string; line: string }) =>
+      cb(data);
+    ipcRenderer.on('hook:log', listener);
+    return () => ipcRenderer.removeListener('hook:log', listener);
+  },
+  startDrag: (filePath) => ipcRenderer.send('drag:start', filePath),
+  revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  copyText: (text) => ipcRenderer.invoke('shell:copyText', text),
+  addSourcedTrack: (track) => ipcRenderer.invoke('library:addSourcedTrack', track),
+};
+
+contextBridge.exposeInMainWorld('karaokeApi', api);

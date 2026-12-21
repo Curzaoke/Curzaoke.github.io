@@ -1,0 +1,128 @@
+import { net } from 'electron';
+import type {
+  CompactCatalogFile,
+  GigPublicDoc,
+  SongRequestDoc,
+  YouTubeSearchResult,
+} from '@karaoke-desk/shared';
+import { loadDjAdminKey, loadSettings } from './store';
+
+export interface BoothPollResponse {
+  gig: GigPublicDoc;
+  pin: string;
+  requests: Array<SongRequestDoc & { id: string }>;
+  pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
+}
+
+function getCloudConfig(): { baseUrl: string; gigId: string; adminKey: string } {
+  const settings = loadSettings();
+  const baseUrl = settings.cloudAppUrl.trim().replace(/\/+$/, '');
+  const gigId = settings.gigId.trim() || 'main';
+  const adminKey = loadDjAdminKey().trim();
+  if (!baseUrl) {
+    throw new Error('Set your Cloudflare App URL in Settings first.');
+  }
+  if (!adminKey) {
+    throw new Error('Enter your DJ Passkey in Settings first.');
+  }
+  return { baseUrl, gigId, adminKey };
+}
+
+function buildUrl(baseUrl: string, path: string, gigId: string): string {
+  const sep = path.includes('?') ? '&' : '?';
+  return `${baseUrl}${path}${sep}gig=${encodeURIComponent(gigId)}`;
+}
+
+async function cloudRequest<T>(
+  path: string,
+  init: { method?: string; body?: string; contentType?: string } = {}
+): Promise<T> {
+  const { baseUrl, gigId, adminKey } = getCloudConfig();
+  const res = await net.fetch(buildUrl(baseUrl, path, gigId), {
+    method: init.method ?? 'GET',
+    headers: {
+      Authorization: `Bearer ${adminKey}`,
+      ...(init.body ? { 'Content-Type': init.contentType ?? 'application/json' } : {}),
+    },
+    ...(init.body ? { body: init.body } : {}),
+  });
+
+  const text = await res.text();
+  let parsed: unknown = {};
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch {
+    parsed = { error: text };
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      typeof (parsed as { error?: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : `HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+
+  return parsed as T;
+}
+
+export async function pollCloudBooth(): Promise<BoothPollResponse> {
+  return cloudRequest<BoothPollResponse>('/api/dj/poll');
+}
+
+export async function publishCatalogToCloud(catalog: CompactCatalogFile): Promise<{
+  ok: boolean;
+  totalTracks: number;
+  bytes: number;
+  updatedAt: string;
+}> {
+  return cloudRequest('/api/catalog', {
+    method: 'PUT',
+    body: JSON.stringify(catalog),
+  });
+}
+
+export async function updateCloudGig(updates: {
+  djName?: string;
+  venueName?: string;
+  acceptingRequests?: boolean;
+  pinRequired?: boolean;
+  pin?: string;
+  relayOnline?: boolean;
+}): Promise<{ gig: GigPublicDoc; pin: string }> {
+  return cloudRequest('/api/gig', {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function updateCloudRequest(
+  requestId: string,
+  updates: Partial<
+    Pick<
+      SongRequestDoc,
+      'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'
+    >
+  >
+): Promise<{ request: SongRequestDoc & { id: string } }> {
+  return cloudRequest(`/api/requests/${encodeURIComponent(requestId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function deleteCloudRequest(requestId: string): Promise<{ ok: boolean }> {
+  return cloudRequest(`/api/requests/${encodeURIComponent(requestId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function completeCloudSearch(
+  searchId: string,
+  payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
+): Promise<{ ok: boolean }> {
+  return cloudRequest(`/api/searches/${encodeURIComponent(searchId)}/complete`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
