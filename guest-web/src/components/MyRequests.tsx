@@ -20,10 +20,14 @@ interface MyRequestsProps {
   stageAlertsEnabled: boolean;
   pushSubscribed: boolean;
   canInstallPwa: boolean;
+  isStandalonePwa: boolean;
+  isMobileBrowser: boolean;
+  pwaInstalledOnDevice: boolean;
   isIosSafariBrowser: boolean;
   browserNotifPermission: NotificationPermission | 'unsupported';
   onEnableStageAlerts: () => Promise<void>;
   onDisableStageAlerts: () => void;
+  onSendTestAlert: () => Promise<void>;
   onInstallPwa: () => Promise<void>;
   onCancel: (requestId: string) => Promise<void>;
   onReRequest: (req: SongRequestDoc) => Promise<void>;
@@ -72,50 +76,95 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
   stageAlertsEnabled,
   pushSubscribed,
   canInstallPwa,
+  isStandalonePwa,
+  isMobileBrowser,
+  pwaInstalledOnDevice,
   isIosSafariBrowser,
   browserNotifPermission,
   onEnableStageAlerts,
   onDisableStageAlerts,
+  onSendTestAlert,
   onInstallPwa,
   onCancel,
   onReRequest,
 }) => {
   const alertCard = (
     <div className="stack-md">
-      <div className={`stage-alert-banner ${stageAlertsEnabled ? 'active' : ''}`}>
+      {isMobileBrowser && !isStandalonePwa ? (
+        <div className="pwa-redirect-card">
+          <div className="pwa-redirect-top">
+            <img src="./curzaoke-pick.png" alt="" className="pwa-redirect-icon" />
+            <div>
+              <strong>
+                {pwaInstalledOnDevice
+                  ? 'Open Your Installed Curzaoke App!'
+                  : isIosSafariBrowser
+                    ? 'Add Curzaoke to Home Screen for Alerts'
+                    : 'Install Curzaoke App for Lock-Screen Alerts'}
+              </strong>
+              <p className="muted-text" style={{ margin: '3px 0 0', fontSize: '0.78rem' }}>
+                {pwaInstalledOnDevice
+                  ? 'Phone browsers mute website alerts — tap the blue Curzaoke pick icon on your Home Screen so your stage pop-ups & quick replies buzz cleanly!'
+                  : isIosSafariBrowser
+                    ? 'iPhone Safari only allows stage push alerts inside the Home Screen app: tap Share (⬆️) → “Add to Home Screen” → open the Curzaoke icon!'
+                    : 'Mobile browser tabs don’t show lock-screen stage alerts reliably. Install the lightweight Curzaoke app (takes 2 seconds, zero app store!) and open it from your Home Screen.'}
+              </p>
+            </div>
+          </div>
+          {canInstallPwa ? (
+            <button type="button" className="btn btn-primary btn-full btn-sm" onClick={onInstallPwa}>
+              <Smartphone size={15} /> Install Curzaoke App (1 Tap)
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className={`stage-alert-banner ${pushSubscribed ? 'active' : ''}`}>
         <div className="stage-alert-copy">
           <div className="label-inline">
-            {stageAlertsEnabled ? (
+            {pushSubscribed || stageAlertsEnabled ? (
               <BellRing size={16} className="text-gold" />
             ) : (
               <Bell size={16} className="muted-icon" />
             )}
             <strong>
               {pushSubscribed
-                ? 'Lock-Screen Push Alerts Active!'
-                : stageAlertsEnabled
-                  ? 'Stage Turn Alerts Active'
-                  : 'Get Notified When It’s Your Turn'}
+                ? 'Lock-Screen Stage Alerts Active!'
+                : isIosSafariBrowser
+                  ? 'Stage Alerts Need Home Screen App'
+                  : stageAlertsEnabled
+                    ? 'Enable Lock-Screen Stage Alerts'
+                    : 'Get Notified When It’s Your Turn'}
             </strong>
           </div>
           <div className="muted-text" style={{ margin: '3px 0 0', fontSize: '0.79rem' }}>
             {pushSubscribed
-              ? 'Even if your phone is locked or you’re in another app, we’ll buzz your lock screen when you’re Up Next or called to the mic!'
-              : stageAlertsEnabled && browserNotifPermission === 'granted'
-                ? 'Tap Notify Me to activate background push alerts, or keep this page open for live chime + vibration alerts.'
-                : isIosSafariBrowser
-                  ? 'iPhone tip: tap Share → “Add to Home Screen” to install Curzaoke and get real lock-screen alerts!'
-                  : 'Turn on alerts so your phone buzzes when it’s your turn on stage — even if you’re away from your browser.'}
+              ? 'We’ll buzz your screen with instant “On My Way!” & “Need 1 Min!” quick-reply buttons when the DJ calls you!'
+              : isIosSafariBrowser
+                ? 'Follow the 2-step guide above, then tap Notify Me inside the Curzaoke Home Screen app.'
+                : browserNotifPermission === 'denied'
+                  ? 'Notifications are blocked in your phone settings — allow notifications for Curzaoke to get stage buzzes.'
+                  : 'Tap Notify Me so your phone pops up a heads-up alert with quick replies when it’s your turn to sing.'}
           </div>
         </div>
-        {pushSubscribed ? (
-          <button
-            type="button"
-            className="btn btn-xs btn-secondary"
-            onClick={onDisableStageAlerts}
-          >
-            <BellOff size={13} /> Mute
-          </button>
+        {isIosSafariBrowser ? null : pushSubscribed ? (
+          <div className="label-inline" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={onSendTestAlert}
+              title="Send a test alert to your phone right now"
+            >
+              Test
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={onDisableStageAlerts}
+            >
+              <BellOff size={13} /> Mute
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -126,16 +175,6 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
           </button>
         )}
       </div>
-
-      {canInstallPwa ? (
-        <button type="button" className="pwa-install-banner" onClick={onInstallPwa}>
-          <Smartphone size={17} className="text-gold" />
-          <div>
-            <strong>Add Curzaoke App to Your Home Screen</strong>
-            <span>Instant 1-tap access &amp; background lock-screen stage alerts</span>
-          </div>
-        </button>
-      ) : null}
     </div>
   );
 
@@ -160,6 +199,7 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
       {alertCard}
       {requests.map((req) => {
         const isOnMyWay = Boolean(req.djNote?.startsWith('ON_MY_WAY::'));
+        const isNeedMinute = Boolean(req.djNote?.startsWith('NEED_MIN::'));
         const isMissedStage =
           req.status === 'declined' && Boolean(req.djNote?.startsWith('MISSED_STAGE::'));
         const isExplicitUpNext =
@@ -170,21 +210,27 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
               className: 'pill-green',
               icon: <CheckCircle2 size={13} />,
             }
-          : isMissedStage
+          : isNeedMinute
             ? {
-                label: 'Missed Your Turn on Stage',
+                label: 'Told DJ — Need 1 Min!',
                 className: 'pill-amber',
                 icon: <Clock size={13} />,
               }
-            : isExplicitUpNext
+            : isMissedStage
               ? {
-                  label: 'Up Next — Get Ready!',
+                  label: 'Missed Your Turn on Stage',
                   className: 'pill-amber',
-                  icon: <BellRing size={13} />,
+                  icon: <Clock size={13} />,
                 }
-              : (STATUS_META[req.status] ?? STATUS_META.pending);
+              : isExplicitUpNext
+                ? {
+                    label: 'Up Next — Get Ready!',
+                    className: 'pill-amber',
+                    icon: <BellRing size={13} />,
+                  }
+                : (STATUS_META[req.status] ?? STATUS_META.pending);
         const cleanDjNote =
-          req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|STAGE_CALL)::(?:\d+::)?/, '') ?? '';
+          req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|NEED_MIN|STAGE_CALL)::(?:\d+::)?/, '') ?? '';
         const pos = req.queuePosition;
         return (
           <div

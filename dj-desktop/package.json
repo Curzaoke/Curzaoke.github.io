@@ -41,6 +41,7 @@
     "compression": "maximum",
     "electronVersion": "35.7.5",
     "npmRebuild": false,
+    "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "release"
     },

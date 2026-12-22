@@ -2,6 +2,7 @@ import {
   moderateGuestSubmission,
   moderateSearchQuery,
   normalizeForSearch,
+  type BlockedGuestDoc,
   type GigPublicDoc,
   type RequestStatus,
   type SongRequestDoc,
@@ -192,6 +193,38 @@ interface SnippetRow {
   error: string;
   created_at: number;
   updated_at: number;
+}
+
+interface BlockedGuestRow {
+  id: string;
+  gig_id: string;
+  guest_uid: string;
+  ip_hash: string;
+  label: string;
+  reason?: string;
+  permanent?: number;
+  active?: number;
+  created_at: number;
+  unblocked_at?: number | null;
+}
+
+const TONIGHT_BAN_MS = 14 * 60 * 60 * 1000; // Tonight-only bans auto-expire after 14 hours
+
+function toBlockedGuestDoc(row: BlockedGuestRow, now = Date.now()): BlockedGuestDoc {
+  const permanent = Number(row.permanent ?? 0) === 1;
+  const rawActive = row.active === undefined ? true : Number(row.active) === 1;
+  const expired = !permanent && rawActive && now - row.created_at >= TONIGHT_BAN_MS;
+  return {
+    id: row.id,
+    guestUid: row.guest_uid,
+    label: row.label || 'Guest Device',
+    reason: row.reason || '',
+    permanent,
+    active: rawActive && !expired,
+    createdAt: row.created_at,
+    unblockedAt: row.unblocked_at ?? null,
+    expired,
+  };
 }
 
 const VALID_STATUSES = new Set<RequestStatus>([
@@ -874,7 +907,7 @@ export default {
           .bind(now, gigId)
           .run();
 
-        const [gigRow, reqRows, searchRows, snippetRows] = await Promise.all([
+        const [gigRow, reqRows, searchRows, snippetRows, blockedRows] = await Promise.all([
           ensureGigRow(env.DB, gigId),
           env.DB.prepare(
             `SELECT * FROM requests WHERE gig_id = ? ORDER BY created_at ASC LIMIT 300`
@@ -891,12 +924,19 @@ export default {
           )
             .bind(gigId, now - 45_000)
             .all<SnippetRow>(),
+          env.DB.prepare(
+            `SELECT * FROM blocked_guests WHERE gig_id = ? ORDER BY active DESC, permanent DESC, created_at DESC LIMIT 150`
+          )
+            .bind(gigId)
+            .all<BlockedGuestRow>()
+            .catch(() => ({ results: [] as BlockedGuestRow[] })),
         ]);
 
         return jsonResponse({
           gig: toPublicGig(gigRow),
           pin: gigRow.pin,
           requests: (reqRows.results ?? []).map(toRequestDoc),
+          blockedGuests: (blockedRows.results ?? []).map((b) => toBlockedGuestDoc(b, now)),
           pendingSearches: (searchRows.results ?? []).map((s) => ({
             id: s.id,
             query: s.query,
@@ -1224,12 +1264,31 @@ export default {
         }
       }
 
-      // 5. DJ Block Troll Device/IP (1-click ban from Inbox, Queue, or History!)
+      // 5. DJ Device Moderation: Block (Tonight or Perma-Ban), Unblock, Ban History & Status Update
+      if (path === '/api/guests/blocked' && request.method === 'GET') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const now = Date.now();
+        const rows = await env.DB.prepare(
+          `SELECT * FROM blocked_guests WHERE gig_id = ? ORDER BY active DESC, permanent DESC, created_at DESC LIMIT 150`
+        )
+          .bind(gigId)
+          .all<BlockedGuestRow>();
+        return jsonResponse({
+          blockedGuests: (rows.results ?? []).map((r) => toBlockedGuestDoc(r, now)),
+        });
+      }
+
       if (path === '/api/guests/block' && request.method === 'POST') {
         if (!(await isDjAuthorized(request, env))) {
           return jsonResponse({ error: 'Unauthorized' }, 401);
         }
-        const body = await readJsonBody<{ requestId?: string }>(request);
+        const body = await readJsonBody<{
+          requestId?: string;
+          permanent?: boolean;
+          reason?: string;
+        }>(request);
         if (!body.requestId) {
           return jsonResponse({ error: 'requestId required' }, 400);
         }
@@ -1245,39 +1304,162 @@ export default {
         }
 
         const now = Date.now();
+        const permanent = body.permanent ? 1 : 0;
+        const reason =
+          (body.reason ?? '').trim().slice(0, 140) ||
+          (permanent ? 'Permanently banned by DJ' : 'Paused by DJ for tonight');
+        const blockId = crypto.randomUUID();
+
         await env.DB.prepare(
-          `INSERT INTO blocked_guests (id, gig_id, guest_uid, ip_hash, label, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`
+          `INSERT INTO blocked_guests (id, gig_id, guest_uid, ip_hash, label, created_at, permanent, reason, active, unblocked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)`
         )
           .bind(
-            crypto.randomUUID(),
+            blockId,
             gigId,
             reqRow.guest_uid,
             reqRow.ip_hash ?? '',
             reqRow.singer_name.slice(0, 60),
-            now
+            now,
+            permanent,
+            reason
           )
           .run();
 
         // Automatically remove all pending, approved, AND playing requests from this device/IP
+        const declineNote = permanent ? 'Permanently banned by DJ' : 'Blocked by DJ for tonight';
         if (reqRow.ip_hash) {
           await env.DB.prepare(
-            `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
+            `UPDATE requests SET status = 'declined', dj_note = ?, updated_at = ?
              WHERE gig_id = ? AND status IN ('pending', 'approved', 'playing') AND (guest_uid = ? OR ip_hash = ?)`
           )
-            .bind(now, gigId, reqRow.guest_uid, reqRow.ip_hash)
+            .bind(declineNote, now, gigId, reqRow.guest_uid, reqRow.ip_hash)
             .run();
         } else {
           await env.DB.prepare(
-            `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
+            `UPDATE requests SET status = 'declined', dj_note = ?, updated_at = ?
              WHERE gig_id = ? AND status IN ('pending', 'approved', 'playing') AND guest_uid = ?`
           )
-            .bind(now, gigId, reqRow.guest_uid)
+            .bind(declineNote, now, gigId, reqRow.guest_uid)
             .run();
         }
 
-        console.log(JSON.stringify({ message: 'guest blocked', gigId, requestId: body.requestId }));
+        console.log(
+          JSON.stringify({ message: 'guest blocked', gigId, requestId: body.requestId, permanent })
+        );
+        return jsonResponse({
+          ok: true,
+          blockedGuest: toBlockedGuestDoc(
+            {
+              id: blockId,
+              gig_id: gigId,
+              guest_uid: reqRow.guest_uid,
+              ip_hash: reqRow.ip_hash ?? '',
+              label: reqRow.singer_name.slice(0, 60),
+              reason,
+              permanent,
+              active: 1,
+              created_at: now,
+              unblocked_at: null,
+            },
+            now
+          ),
+        });
+      }
+
+      if (path === '/api/guests/unblock' && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const body = await readJsonBody<{ blockId?: string }>(request);
+        if (!body.blockId) {
+          return jsonResponse({ error: 'blockId required' }, 400);
+        }
+        const existing = await env.DB.prepare(
+          `SELECT * FROM blocked_guests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(body.blockId, gigId)
+          .first<BlockedGuestRow>();
+        if (!existing) {
+          return jsonResponse({ error: 'Block record not found' }, 404);
+        }
+
+        const now = Date.now();
+        // Unblock this entry AND any duplicate active entries for the same device/IP
+        if (existing.ip_hash) {
+          await env.DB.prepare(
+            `UPDATE blocked_guests SET active = 0, unblocked_at = ?
+             WHERE gig_id = ? AND active = 1 AND (id = ? OR guest_uid = ? OR ip_hash = ?)`
+          )
+            .bind(now, gigId, existing.id, existing.guest_uid, existing.ip_hash)
+            .run();
+        } else {
+          await env.DB.prepare(
+            `UPDATE blocked_guests SET active = 0, unblocked_at = ?
+             WHERE gig_id = ? AND active = 1 AND (id = ? OR guest_uid = ?)`
+          )
+            .bind(now, gigId, existing.id, existing.guest_uid)
+            .run();
+        }
         return jsonResponse({ ok: true });
+      }
+
+      if (path === '/api/guests/ban-status' && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const body = await readJsonBody<{
+          blockId?: string;
+          active?: boolean;
+          permanent?: boolean;
+          reason?: string;
+        }>(request);
+        if (!body.blockId) {
+          return jsonResponse({ error: 'blockId required' }, 400);
+        }
+        const existing = await env.DB.prepare(
+          `SELECT * FROM blocked_guests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(body.blockId, gigId)
+          .first<BlockedGuestRow>();
+        if (!existing) {
+          return jsonResponse({ error: 'Block record not found' }, 404);
+        }
+
+        const now = Date.now();
+        const nextActive =
+          typeof body.active === 'boolean' ? (body.active ? 1 : 0) : Number(existing.active ?? 1);
+        const nextPerm =
+          typeof body.permanent === 'boolean'
+            ? body.permanent
+              ? 1
+              : 0
+            : Number(existing.permanent ?? 0);
+        const nextReason =
+          typeof body.reason === 'string' && body.reason.trim()
+            ? body.reason.trim().slice(0, 140)
+            : existing.reason || '';
+        const nextCreatedAt = nextActive === 1 && Number(existing.active ?? 1) === 0 ? now : existing.created_at;
+        const nextUnblockedAt = nextActive === 0 ? now : null;
+
+        await env.DB.prepare(
+          `UPDATE blocked_guests
+           SET active = ?, permanent = ?, reason = ?, created_at = ?, unblocked_at = ?
+           WHERE id = ? AND gig_id = ?`
+        )
+          .bind(nextActive, nextPerm, nextReason, nextCreatedAt, nextUnblockedAt, existing.id, gigId)
+          .run();
+
+        const updated = await env.DB.prepare(
+          `SELECT * FROM blocked_guests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(existing.id, gigId)
+          .first<BlockedGuestRow>();
+
+        return jsonResponse({
+          ok: true,
+          blockedGuest: updated ? toBlockedGuestDoc(updated, now) : null,
+        });
       }
 
       // 6. Guest & DJ Song Requests (with Anti-Troll Moderation + Rate Limiting + Deduplication)
@@ -1390,24 +1572,36 @@ export default {
               return jsonResponse({ error: mod.reason || 'Request rejected by content filter.' }, 400);
             }
 
-            // B. Check DJ ban list (device or IP)
+            // B. Check DJ ban list (active permanent bans OR tonight-only bans within 14h)
+            const nowBanCheck = Date.now();
             const banRow = ipHash
               ? await env.DB.prepare(
-                  `SELECT id FROM blocked_guests WHERE gig_id = ? AND (guest_uid = ? OR ip_hash = ?) LIMIT 1`
+                  `SELECT id, permanent, created_at FROM blocked_guests
+                   WHERE gig_id = ? AND active = 1 AND (guest_uid = ? OR ip_hash = ?)
+                   ORDER BY permanent DESC, created_at DESC LIMIT 1`
                 )
                   .bind(gigId, guestUid, ipHash)
-                  .first<{ id: string }>()
+                  .first<{ id: string; permanent?: number; created_at: number }>()
               : await env.DB.prepare(
-                  `SELECT id FROM blocked_guests WHERE gig_id = ? AND guest_uid = ? LIMIT 1`
+                  `SELECT id, permanent, created_at FROM blocked_guests
+                   WHERE gig_id = ? AND active = 1 AND guest_uid = ?
+                   ORDER BY permanent DESC, created_at DESC LIMIT 1`
                 )
                   .bind(gigId, guestUid)
-                  .first<{ id: string }>();
+                  .first<{ id: string; permanent?: number; created_at: number }>();
 
             if (banRow) {
-              return jsonResponse(
-                { error: 'Your device has been paused from sending requests tonight.' },
-                403
-              );
+              const isPermanent = Number(banRow.permanent ?? 0) === 1;
+              if (isPermanent || nowBanCheck - banRow.created_at < TONIGHT_BAN_MS) {
+                return jsonResponse(
+                  {
+                    error: isPermanent
+                      ? 'This device has been permanently blocked from Curzaoke requests.'
+                      : 'Your device has been paused from sending requests tonight. Speak to the DJ if this was a mistake.',
+                  },
+                  403
+                );
+              }
             }
 
             // C. Per-guest/IP cooldown (45s) & active request cap (3 active)
@@ -1564,7 +1758,7 @@ export default {
         }
       }
 
-      // 7. Single Request Update / Delete / Guest "On My Way!" Bounce-Back
+      // 7. Single Request Update / Delete / Guest Quick-Reply Bounce-Back ("On My Way!", "Need 1 Min!", "Skip Me")
       const onMyWayMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})\/on-my-way$/);
       if (onMyWayMatch && request.method === 'POST') {
         const requestId = onMyWayMatch[1];
@@ -1586,13 +1780,43 @@ export default {
           return jsonResponse({ error: 'Request not found' }, 404);
         }
 
+        let reply: 'on_my_way' | 'need_minute' | 'skip' = 'on_my_way';
+        try {
+          const text = await request.text();
+          if (text.trim()) {
+            const parsed = JSON.parse(text) as { reply?: string };
+            if (parsed.reply === 'need_minute' || parsed.reply === 'skip') {
+              reply = parsed.reply;
+            }
+          }
+        } catch {
+          // empty or non-JSON body defaults to on_my_way
+        }
+
         const now = Date.now();
-        const note = `ON_MY_WAY::${now}::🚶 On my way to the stage!`;
-        await env.DB.prepare(
-          `UPDATE requests SET dj_note = ?, updated_at = ? WHERE id = ? AND gig_id = ?`
-        )
-          .bind(note, now, requestId, gigId)
-          .run();
+        if (reply === 'skip') {
+          const note =
+            'MISSED_STAGE::You asked to skip this turn! Still want to sing later? Tap Re-Request below.';
+          await env.DB.prepare(
+            `UPDATE requests SET status = 'declined', dj_note = ?, updated_at = ? WHERE id = ? AND gig_id = ?`
+          )
+            .bind(note, now, requestId, gigId)
+            .run();
+        } else if (reply === 'need_minute') {
+          const note = `NEED_MIN::${now}::⏰ Just grabbing my drink — 1 minute!`;
+          await env.DB.prepare(
+            `UPDATE requests SET dj_note = ?, updated_at = ? WHERE id = ? AND gig_id = ?`
+          )
+            .bind(note, now, requestId, gigId)
+            .run();
+        } else {
+          const note = `ON_MY_WAY::${now}::🚶 On my way to the stage!`;
+          await env.DB.prepare(
+            `UPDATE requests SET dj_note = ?, updated_at = ? WHERE id = ? AND gig_id = ?`
+          )
+            .bind(note, now, requestId, gigId)
+            .run();
+        }
 
         const updated = await env.DB.prepare(
           `SELECT * FROM requests WHERE id = ? AND gig_id = ?`
@@ -1600,7 +1824,7 @@ export default {
           .bind(requestId, gigId)
           .first<RequestRow>();
 
-        return jsonResponse({ ok: true, request: updated ? toRequestDoc(updated) : null });
+        return jsonResponse({ ok: true, reply, request: updated ? toRequestDoc(updated) : null });
       }
 
       const reqMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})$/);

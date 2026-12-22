@@ -1,4 +1,5 @@
 import type {
+  BlockedGuestDoc,
   GigPublicDoc,
   LocalTrack,
   SongRequestDoc,
@@ -65,6 +66,7 @@ export interface BoothPollResponse {
   gig: GigPublicDoc;
   pin: string;
   requests: Array<SongRequestDoc & { id: string }>;
+  blockedGuests?: BlockedGuestDoc[];
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
   pendingSnippets: Array<{ videoId: string; createdAt: number }>;
 }
@@ -106,7 +108,15 @@ export interface KaraokeDesktopApi {
     pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
   }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
-  blockGuestByRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  blockGuestByRequest: (
+    requestId: string,
+    options?: { permanent?: boolean; reason?: string }
+  ) => Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc }>;
+  unblockGuest: (blockId: string) => Promise<{ ok: boolean }>;
+  updateGuestBan: (
+    blockId: string,
+    updates: { active?: boolean; permanent?: boolean; reason?: string }
+  ) => Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc | null }>;
   completeCloudSearch: (
     searchId: string,
     payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }

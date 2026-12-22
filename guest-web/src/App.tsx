@@ -39,6 +39,7 @@ import {
   subscribeWebPush,
   unsubscribeWebPush,
   verifyGigPin,
+  type GuestStageReply,
 } from './lib/api';
 import { CurzaokeMark } from './components/CurzaokeMark';
 import { RequestModal } from './components/RequestModal';
@@ -159,6 +160,7 @@ export const App: React.FC = () => {
     djNote?: string;
   } | null>(null);
   const [sendingOnMyWayId, setSendingOnMyWayId] = useState<string | null>(null);
+  const [bubbleExpanded, setBubbleExpanded] = useState(false);
   const alertedSignatures = useRef<Set<string>>(new Set());
   const firstRequestFetchDone = useRef(false);
 
@@ -173,18 +175,26 @@ export const App: React.FC = () => {
   const [stageNameError, setStageNameError] = useState('');
   const [lockingName, setLockingName] = useState(false);
 
-  // PWA Install & Background Web Push State
+  // PWA Install, Standalone Detection & Background Web Push State
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const isIosSafariBrowser = useMemo(() => {
-    const ua = navigator.userAgent;
-    const isIos = /iPhone|iPad|iPod/i.test(ua);
-    const isStandalone =
+  const [pwaInstalledOnDevice, setPwaInstalledOnDevice] = useState<boolean>(
+    () => localStorage.getItem('kd_pwa_installed') === '1'
+  );
+  const isStandalonePwa = useMemo(() => {
+    return (
       window.matchMedia?.('(display-mode: standalone)').matches ||
-      (navigator as unknown as { standalone?: boolean }).standalone === true;
-    return isIos && !isStandalone;
+      (navigator as unknown as { standalone?: boolean }).standalone === true
+    );
   }, []);
+  const isMobileBrowser = useMemo(() => {
+    return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  }, []);
+  const isIosSafariBrowser = useMemo(() => {
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    return isIos && !isStandalonePwa;
+  }, [isStandalonePwa]);
 
   const stopSongbookPreview = () => {
     if (audioRef.current) {
@@ -205,11 +215,37 @@ export const App: React.FC = () => {
       setTab('mine');
     }
 
+    if (isStandalonePwa) {
+      localStorage.setItem('kd_pwa_installed', '1');
+      setPwaInstalledOnDevice(true);
+    }
+
+    // Check if the Curzaoke PWA is already installed on Android Chrome
+    const navWithApps = navigator as Navigator & {
+      getInstalledRelatedApps?: () => Promise<Array<{ id?: string; platform?: string }>>;
+    };
+    navWithApps
+      .getInstalledRelatedApps?.()
+      .then((apps) => {
+        if (Array.isArray(apps) && apps.length > 0) {
+          localStorage.setItem('kd_pwa_installed', '1');
+          setPwaInstalledOnDevice(true);
+        }
+      })
+      .catch(() => {});
+
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
     };
+    const onAppInstalled = () => {
+      localStorage.setItem('kd_pwa_installed', '1');
+      setPwaInstalledOnDevice(true);
+      setDeferredInstallPrompt(null);
+      showToast('🎉 Curzaoke App installed! Open the blue pick on your Home Screen for lock-screen alerts.');
+    };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -228,11 +264,15 @@ export const App: React.FC = () => {
       navigator.serviceWorker.addEventListener('message', onSwMessage);
       return () => {
         window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+        window.removeEventListener('appinstalled', onAppInstalled);
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       };
     }
-    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-  }, []);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [isStandalonePwa]);
 
   // Load device's server-locked Stage Name for tonight's gig
   useEffect(() => {
@@ -283,8 +323,10 @@ return () => {
       if (stageAlertsEnabled) {
         for (const r of reqs) {
           if (!r.id) continue;
-          const alreadyOnWay = Boolean(r.djNote?.startsWith('ON_MY_WAY::'));
-          if (alreadyOnWay) continue;
+          const alreadyReplied =
+            Boolean(r.djNote?.startsWith('ON_MY_WAY::')) ||
+            Boolean(r.djNote?.startsWith('NEED_MIN::'));
+          if (alreadyReplied) continue;
           const isNow = r.status === 'playing';
           const isExplicitUpNext =
             r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::'));
@@ -298,6 +340,7 @@ return () => {
             alertedSignatures.current.add(callSig);
             if (firstRequestFetchDone.current || isNow || isExplicitUpNext) {
               playStageCallChime();
+              setBubbleExpanded(true);
               try {
                 navigator.vibrate?.([300, 100, 300, 100, 500]);
               } catch {
@@ -447,11 +490,28 @@ return () => {
     showToast('Stage alerts muted.');
   };
 
+  const handleSendTestAlert = async () => {
+    playStageCallChime();
+    try {
+      navigator.vibrate?.([220, 80, 220]);
+    } catch {
+      // ignore
+    }
+    const res = await sendTestWebPush(gigId, guestUid);
+    if (res.ok) {
+      showToast('✅ Test stage alert sent! Look at your notification bar.');
+    } else {
+      showToast('Could not deliver test push — tap Notify Me inside the installed Curzaoke app.');
+    }
+  };
+
   const handleInstallPwa = async () => {
     if (!deferredInstallPrompt) return;
     await deferredInstallPrompt.prompt();
     const choice = await deferredInstallPrompt.userChoice;
     if (choice.outcome === 'accepted') {
+      localStorage.setItem('kd_pwa_installed', '1');
+      setPwaInstalledOnDevice(true);
       setDeferredInstallPrompt(null);
       showToast('Curzaoke installed! Open it from your Home Screen for lock-screen alerts.');
     }
@@ -646,16 +706,23 @@ return () => window.clearInterval(timer);
     showToast('Request cancelled.');
   };
 
-  const handleOnMyWay = async (requestId: string) => {
+  const handleStageQuickReply = async (requestId: string, reply: GuestStageReply = 'on_my_way') => {
     if (!requestId) return;
     setSendingOnMyWayId(requestId);
     try {
-      const updated = await sendOnMyWayAck(gigId, requestId, guestUid);
+      const updated = await sendOnMyWayAck(gigId, requestId, guestUid, reply);
       if (updated) {
         setMyRequests((prev) => prev.map((r) => (r.id === requestId ? updated : r)));
       }
       setStageCallModal(null);
-      showToast('🚶 DJ Notified — Your 60s stage timer has started! Head to the mic!');
+      setBubbleExpanded(false);
+      if (reply === 'need_minute') {
+        showToast('⏰ Told the DJ you need 1 minute — grab your drink & head over!');
+      } else if (reply === 'skip') {
+        showToast('Turn skipped — you can tap Re-Request in My Queue whenever you’re ready!');
+      } else {
+        showToast('🚶 DJ Notified — Your 60s stage timer has started! Head to the mic!');
+      }
     } finally {
       setSendingOnMyWayId(null);
     }
@@ -669,6 +736,14 @@ return () => window.clearInterval(timer);
           (r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::')))
       ) ?? null,
     [myRequests]
+  );
+
+  const bubbleRequest = useMemo(
+    () =>
+      activeStageCallReq ??
+      myRequests.find((r) => r.status === 'approved' || r.status === 'pending') ??
+      null,
+    [activeStageCallReq, myRequests]
   );
 
   const handleReRequest = async (req: SongRequestDoc) => {
@@ -832,20 +907,39 @@ return (
               {activeStageCallReq.artist ? ` — ${activeStageCallReq.artist}` : ''}
             </div>
           </div>
-          {!activeStageCallReq.djNote?.startsWith('ON_MY_WAY::') && activeStageCallReq.id ? (
+          {activeStageCallReq.djNote?.startsWith('ON_MY_WAY::') ? (
+            <span className="pill pill-green">
+              <CheckCircle2 size={13} /> Head to Mic
+            </span>
+          ) : activeStageCallReq.djNote?.startsWith('NEED_MIN::') ? (
             <button
               type="button"
               className="btn btn-primary btn-sm"
               disabled={sendingOnMyWayId === activeStageCallReq.id}
-              onClick={() => handleOnMyWay(activeStageCallReq.id!)}
+              onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'on_my_way')}
             >
-              <Mic2 size={14} /> On My Way!
+              <Mic2 size={14} /> Ready Now!
             </button>
-          ) : (
-            <span className="pill pill-green">
-              <CheckCircle2 size={13} /> Head to Mic
-            </span>
-          )}
+          ) : activeStageCallReq.id ? (
+            <div className="heads-up-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                disabled={sendingOnMyWayId === activeStageCallReq.id}
+                onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'on_my_way')}
+              >
+                🎤 On My Way!
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                disabled={sendingOnMyWayId === activeStageCallReq.id}
+                onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'need_minute')}
+              >
+                ⏰ 1 Min
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -878,10 +972,20 @@ return (
             )}
           </div>
 
-          {deferredInstallPrompt ? (
-            <button type="button" className="pwa-install-pill" onClick={handleInstallPwa}>
-              <Smartphone size={14} /> Add Curzaoke App to Home Screen for Lock-Screen Alerts
-            </button>
+          {isMobileBrowser && !isStandalonePwa ? (
+            deferredInstallPrompt ? (
+              <button type="button" className="pwa-install-pill" onClick={handleInstallPwa}>
+                <Smartphone size={14} /> Install Curzaoke App (1 Tap — Unlocks Stage Alerts)
+              </button>
+            ) : pwaInstalledOnDevice ? (
+              <div className="pwa-installed-hint">
+                <Smartphone size={14} className="text-gold" />
+                <span>
+                  <strong>Curzaoke App Installed!</strong> Open it from your Home Screen so
+                  lock-screen stage alerts buzz cleanly.
+                </span>
+              </div>
+            ) : null
           ) : null}
 
           {gig && (gig.nowSinging || (gig.queueCount ?? 0) > 0) ? (
@@ -1260,10 +1364,14 @@ return (
             stageAlertsEnabled={stageAlertsEnabled}
             pushSubscribed={pushSubscribed}
             canInstallPwa={Boolean(deferredInstallPrompt)}
+            isStandalonePwa={isStandalonePwa}
+            isMobileBrowser={isMobileBrowser}
+            pwaInstalledOnDevice={pwaInstalledOnDevice}
             isIosSafariBrowser={isIosSafariBrowser}
             browserNotifPermission={browserNotifPermission}
             onEnableStageAlerts={handleEnableStageAlerts}
             onDisableStageAlerts={handleDisableStageAlerts}
+            onSendTestAlert={handleSendTestAlert}
             onInstallPwa={handleInstallPwa}
             onCancel={handleCancelRequest}
             onReRequest={handleReRequest}
@@ -1301,6 +1409,116 @@ return (
         </div>
       ) : null}
 
+      {/* Messenger-Style Floating Stage Chat Head Bubble + Instant Quick Replies */}
+      {bubbleRequest && !stageCallModal ? (
+        <div className={`messenger-dock ${previewTrack ? 'above-mini-player' : ''}`}>
+          {bubbleExpanded ? (
+            <div className="messenger-popover">
+              <div className="messenger-popover-head">
+                <div className="label-inline">
+                  <img src="./curzaoke-pick.png" alt="" className="messenger-mini-avatar" />
+                  <div>
+                    <strong>Curzaoke Booth</strong>
+                    <span className="messenger-sub">
+                      {activeStageCallReq
+                        ? activeStageCallReq.status === 'playing'
+                          ? '🎤 You’re ON STAGE NOW!'
+                          : '⚡ You’re UP NEXT!'
+                        : bubbleRequest.status === 'approved'
+                          ? `In Queue${
+                              typeof bubbleRequest.queuePosition === 'number'
+                                ? ` (#${bubbleRequest.queuePosition})`
+                                : ''
+                            }`
+                          : 'Waiting for DJ review'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setBubbleExpanded(false)}
+                  aria-label="Minimize bubble"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="messenger-chat-bubble">
+                {activeStageCallReq
+                  ? activeStageCallReq.djNote?.startsWith('ON_MY_WAY::')
+                    ? `Awesome! The DJ knows you’re heading to the mic for “${activeStageCallReq.songTitle}”.`
+                    : activeStageCallReq.djNote?.startsWith('NEED_MIN::')
+                      ? `No rush — the DJ knows you need 1 min for “${activeStageCallReq.songTitle}”. Tap below when you’re walking up!`
+                      : `🎤 Time to shine! “${activeStageCallReq.songTitle}” is ready on the Curzaoke stage — tap a quick reply below!`
+                  : `Your track “${bubbleRequest.songTitle}” is ${
+                      bubbleRequest.status === 'approved'
+                        ? 'approved in the live queue!'
+                        : 'waiting in the DJ inbox.'
+                    }`}
+              </div>
+
+              {activeStageCallReq && activeStageCallReq.id ? (
+                <div className="messenger-quick-replies">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    disabled={sendingOnMyWayId === activeStageCallReq.id}
+                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'on_my_way')}
+                  >
+                    🎤 On My Way!
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={sendingOnMyWayId === activeStageCallReq.id}
+                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'need_minute')}
+                  >
+                    ⏰ Need 1 Min
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    disabled={sendingOnMyWayId === activeStageCallReq.id}
+                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'skip')}
+                  >
+                    Skip Me
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs btn-full"
+                  onClick={() => {
+                    setBubbleExpanded(false);
+                    setTab('mine');
+                  }}
+                >
+                  View My Queue &amp; Alerts
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className={`messenger-head-btn ${activeStageCallReq ? 'urgent' : ''}`}
+            onClick={() => setBubbleExpanded((v) => !v)}
+            aria-label="Open Curzaoke stage bubble"
+            title="Curzaoke Stage Status & Quick Reply"
+          >
+            <img src="./curzaoke-pick.png" alt="" className="messenger-head-img" />
+            <span className={`messenger-head-badge ${activeStageCallReq ? 'urgent' : ''}`}>
+              {activeStageCallReq
+                ? '!'
+                : typeof bubbleRequest.queuePosition === 'number' && bubbleRequest.queuePosition > 0
+                  ? `#${bubbleRequest.queuePosition}`
+                  : '♪'}
+            </span>
+          </button>
+        </div>
+      ) : null}
+
       {stageCallModal ? (
         <div className="stage-call-overlay" onClick={() => setStageCallModal(null)}>
           <div className="stage-call-card" onClick={(e) => e.stopPropagation()}>
@@ -1318,22 +1536,43 @@ return (
               <strong>{stageCallModal.songTitle}</strong>
               {stageCallModal.artist ? <span>{stageCallModal.artist}</span> : null}
             </div>
-            <p className="muted-text" style={{ marginBottom: 18 }}>
+            <p className="muted-text" style={{ marginBottom: 16 }}>
               {stageCallModal.mode === 'now'
-                ? 'Head up to the Curzaoke stage right now — the mic is waiting for you!'
-                : 'You are #1 next in line! Finish your drink and get ready to take the stage.'}
+                ? 'Head up to the Curzaoke stage right now — tap a quick reply so the DJ sees you!'
+                : 'You are #1 next in line! Finish your drink and tap below to let the DJ know.'}
             </p>
-            <button
-              type="button"
-              className="btn btn-primary btn-full"
-              disabled={sendingOnMyWayId === stageCallModal.requestId}
-              onClick={() => handleOnMyWay(stageCallModal.requestId)}
-            >
-              <Mic2 size={16} />
-              {sendingOnMyWayId === stageCallModal.requestId
-                ? 'Telling the DJ…'
-                : 'On My Way to the Mic!'}
-            </button>
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                disabled={sendingOnMyWayId === stageCallModal.requestId}
+                onClick={() => handleStageQuickReply(stageCallModal.requestId, 'on_my_way')}
+              >
+                <Mic2 size={16} />
+                {sendingOnMyWayId === stageCallModal.requestId
+                  ? 'Telling the DJ…'
+                  : '🎤 On My Way to the Mic!'}
+              </button>
+              <div className="stage-quick-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
+                  disabled={sendingOnMyWayId === stageCallModal.requestId}
+                  onClick={() => handleStageQuickReply(stageCallModal.requestId, 'need_minute')}
+                >
+                  ⏰ Need 1 Min
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={sendingOnMyWayId === stageCallModal.requestId}
+                  onClick={() => handleStageQuickReply(stageCallModal.requestId, 'skip')}
+                >
+                  Skip My Turn
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       ) : null}

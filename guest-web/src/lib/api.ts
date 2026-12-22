@@ -121,16 +121,23 @@ export async function submitSongRequest(
   return data.request;
 }
 
+export type GuestStageReply = 'on_my_way' | 'need_minute' | 'skip';
+
 export async function sendOnMyWayAck(
   gigId: string,
   requestId: string,
-  guestUid: string
+  guestUid: string,
+  reply: GuestStageReply = 'on_my_way'
 ): Promise<SongRequestDoc | null> {
   const res = await fetch(
     apiUrl(`/api/requests/${encodeURIComponent(requestId)}/on-my-way`, gigId),
     {
       method: 'POST',
-      headers: { 'X-Guest-Uid': guestUid },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Guest-Uid': guestUid,
+      },
+      body: JSON.stringify({ reply }),
     }
   );
   if (!res.ok) return null;

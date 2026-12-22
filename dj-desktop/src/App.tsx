@@ -24,6 +24,7 @@ import {
   extensionToFormat,
   makeTrackId,
   normalizeForSearch,
+  type BlockedGuestDoc,
   type GigPublicDoc,
   type LocalTrack,
   type SongRequestDoc,
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
   const [gig, setGig] = useState<GigPublicDoc | null>(null);
   const [currentPin, setCurrentPin] = useState('');
   const [remoteRequests, setRemoteRequests] = useState<Array<SongRequestDoc & { id: string }>>([]);
+  const [blockedGuests, setBlockedGuests] = useState<BlockedGuestDoc[]>([]);
 
   // Local offline test requests (when Cloud URL / DJ Passkey is not connected yet)
   const [localTestRequests, setLocalTestRequests] = useState<Array<SongRequestDoc & { id: string }>>(
@@ -149,6 +151,9 @@ export const App: React.FC = () => {
         setGig(data.gig);
         setCurrentPin(data.pin);
         setRemoteRequests(data.requests);
+        if (Array.isArray(data.blockedGuests)) {
+          setBlockedGuests(data.blockedGuests);
+        }
 
         const pendingNow = data.requests.filter((r) => r.status === 'pending');
         if (firstPollCompleted.current) {
@@ -171,25 +176,36 @@ export const App: React.FC = () => {
         }
         knownPendingIds.current = new Set(pendingNow.map((r) => r.id));
 
-        // Detect when a singer taps "On My Way!" on their phone -> bounce right back to DJ!
-        const onWayNow = data.requests.filter((r) => r.djNote?.startsWith('ON_MY_WAY::'));
+        // Detect when a singer taps "On My Way!" or "Need 1 Min!" on their phone -> bounce right back to DJ!
+        const guestRepliesNow = data.requests.filter(
+          (r) => r.djNote?.startsWith('ON_MY_WAY::') || r.djNote?.startsWith('NEED_MIN::')
+        );
         if (firstPollCompleted.current) {
-          for (const ow of onWayNow) {
-            const sig = `${ow.id}:${ow.djNote}`;
+          for (const gr of guestRepliesNow) {
+            const sig = `${gr.id}:${gr.djNote}`;
             if (!knownOnMyWaySigs.current.has(sig)) {
               if (settings.playNotificationSound) playNewRequestChime();
-              notify(`🚶 ${ow.singerName} tapped "On My Way!" — 60s stage timer started!`);
+              const isNeedMin = gr.djNote?.startsWith('NEED_MIN::');
+              notify(
+                isNeedMin
+                  ? `⏰ ${gr.singerName} tapped "Need 1 Min!" — grabbing drink / heading over soon`
+                  : `🚶 ${gr.singerName} tapped "On My Way!" — 60s stage timer started!`
+              );
               window.karaokeApi
                 .notifyVdjDockRequest({
-                  singerName: `🚶 ON THEIR WAY: ${ow.singerName}`,
-                  songTitle: ow.songTitle,
-                  artist: 'Heading to the mic (60s timer)',
+                  singerName: isNeedMin
+                    ? `⏰ NEEDS 1 MIN: ${gr.singerName}`
+                    : `🚶 ON THEIR WAY: ${gr.singerName}`,
+                  songTitle: gr.songTitle,
+                  artist: isNeedMin
+                    ? 'Quick reply: 1 minute!'
+                    : 'Heading to the mic (60s timer)',
                 })
                 .catch(() => {});
             }
           }
         }
-        knownOnMyWaySigs.current = new Set(onWayNow.map((r) => `${r.id}:${r.djNote}`));
+        knownOnMyWaySigs.current = new Set(guestRepliesNow.map((r) => `${r.id}:${r.djNote}`));
         firstPollCompleted.current = true;
 
         // Fulfill any pending Guest YouTube Search Relay queries in the background
@@ -564,21 +580,77 @@ export const App: React.FC = () => {
     notify(`Declined "${req.songTitle}".`);
   };
 
-  const handleBlockGuest = async (req: ResolvedRequest) => {
+  const handleBlockGuest = async (
+    req: ResolvedRequest,
+    options?: { permanent?: boolean; reason?: string }
+  ) => {
+    const permanent = Boolean(options?.permanent);
+    const reason =
+      options?.reason?.trim() ||
+      (req.djNote?.startsWith('ON_MY_WAY::')
+        ? 'No-show after tapping On My Way'
+        : permanent
+          ? 'Permanently banned by DJ'
+          : 'Paused for tonight by DJ');
+
     if (cloudConnected) {
-      await window.karaokeApi.blockGuestByRequest(req.id);
+      const res = await window.karaokeApi.blockGuestByRequest(req.id, { permanent, reason });
+      if (res.blockedGuest) {
+        setBlockedGuests((prev) => [res.blockedGuest!, ...prev]);
+      }
       setRemoteRequests((prev) =>
         prev.map((r) =>
           r.guestUid === req.guestUid &&
           (r.status === 'pending' || r.status === 'approved' || r.status === 'playing')
-            ? { ...r, status: 'declined', djNote: 'Blocked by DJ' }
+            ? {
+                ...r,
+                status: 'declined',
+                djNote: permanent ? 'Permanently banned by DJ' : 'Blocked by DJ for tonight',
+              }
             : r
         )
       );
     } else {
       setLocalTestRequests((prev) => prev.filter((r) => r.id !== req.id));
     }
-    notify(`Blocked "${req.singerName}"'s phone & IP for the rest of tonight!`);
+    notify(
+      permanent
+        ? `🚫 Permanently banned ${req.singerName}'s device & IP!`
+        : `🌙 Blocked ${req.singerName}'s device for tonight (you can unblock anytime in Queue → Blocked).`
+    );
+  };
+
+  const handleUnblockGuest = async (entry: BlockedGuestDoc) => {
+    if (!cloudConnected) return;
+    await window.karaokeApi.unblockGuest(entry.id);
+    setBlockedGuests((prev) =>
+      prev.map((b) =>
+        b.id === entry.id || (entry.guestUid && b.guestUid === entry.guestUid)
+          ? { ...b, active: false, unblockedAt: Date.now() }
+          : b
+      )
+    );
+    notify(`✅ Unblocked ${entry.label} — they can request songs again!`);
+  };
+
+  const handleUpdateGuestBan = async (
+    entry: BlockedGuestDoc,
+    updates: { active?: boolean; permanent?: boolean; reason?: string }
+  ) => {
+    if (!cloudConnected) return;
+    const res = await window.karaokeApi.updateGuestBan(entry.id, updates);
+    if (res.blockedGuest) {
+      setBlockedGuests((prev) =>
+        prev.map((b) => (b.id === entry.id ? res.blockedGuest! : b))
+      );
+    }
+    if (updates.permanent === true) {
+      notify(`🚫 Upgraded ${entry.label} to a Permanent Ban.`);
+    } else if (updates.permanent === false) {
+      notify(`🌙 Switched ${entry.label} to a Tonight-Only ban.`);
+    } else if (updates.active === true) {
+      notify(`🔒 Re-blocked ${entry.label}.`);
+    }
   };
 
   const handleDeleteRequest = async (req: ResolvedRequest) => {
@@ -1085,11 +1157,14 @@ export const App: React.FC = () => {
             <QueuePage
               activeQueue={activeQueue}
               historyRequests={historyRequests}
+              blockedGuests={blockedGuests}
               onSetStatus={(req, status) => mutateRequest(req, { status }).then(() => {})}
               onNotifyUpNext={handleNotifyUpNext}
               onCallSinger={handleCallSinger}
               onMissedStage={handleMissedStage}
               onBlockGuest={handleBlockGuest}
+              onUnblockGuest={handleUnblockGuest}
+              onUpdateGuestBan={handleUpdateGuestBan}
               onDelete={handleDeleteRequest}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}

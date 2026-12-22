@@ -1402,6 +1402,191 @@ h3,
   text-overflow: ellipsis;
 }
 
+.heads-up-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stage-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* Installed App Redirect Banner & Card */
+.pwa-installed-hint {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(236, 201, 104, 0.36);
+  background: rgba(15, 26, 60, 0.85);
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  text-align: left;
+  line-height: 1.35;
+}
+
+.pwa-redirect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.2), rgba(236, 201, 104, 0.14));
+  border: 1px solid rgba(236, 201, 104, 0.45);
+}
+
+.pwa-redirect-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.pwa-redirect-icon {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
+}
+
+/* Messenger-Style Floating Stage Chat Head Bubble + Quick-Reply Popover */
+.messenger-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 20px;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.messenger-dock.above-mini-player {
+  bottom: 92px;
+}
+
+.messenger-head-btn {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 999px;
+  border: 2px solid rgba(236, 201, 104, 0.75);
+  background: radial-gradient(circle at 35% 30%, #172a66, #050a1c);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72), 0 0 20px rgba(37, 99, 235, 0.48);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.16s ease;
+}
+
+.messenger-head-btn:active {
+  transform: scale(0.93);
+}
+
+.messenger-head-btn.urgent {
+  border-color: #fbbf24;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.78), 0 0 26px rgba(245, 158, 11, 0.65);
+  animation: messengerBounce 1.5s ease-in-out infinite;
+}
+
+@keyframes messengerBounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-4px) scale(1.05); }
+}
+
+.messenger-head-img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6));
+}
+
+.messenger-head-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f5dc86, #c69422);
+  color: #050814;
+  border: 2.5px solid #050814;
+  font-size: 0.72rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+}
+
+.messenger-head-badge.urgent {
+  background: linear-gradient(135deg, #fbbf24, #ef4444);
+  color: #ffffff;
+}
+
+.messenger-popover {
+  width: min(310px, calc(100vw - 32px));
+  border-radius: 20px;
+  padding: 13px;
+  background: linear-gradient(155deg, rgba(14, 24, 58, 0.98), rgba(6, 10, 24, 0.99));
+  border: 1.5px solid rgba(236, 201, 104, 0.55);
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.78), 0 0 26px rgba(37, 99, 235, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: fadeSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.messenger-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.messenger-mini-avatar {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.messenger-popover-head strong {
+  display: block;
+  font-size: 0.84rem;
+  color: #f8e59d;
+  line-height: 1.15;
+}
+
+.messenger-sub {
+  display: block;
+  font-size: 0.71rem;
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.messenger-chat-bubble {
+  padding: 10px 12px;
+  border-radius: 14px 14px 14px 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: #f1f5f9;
+}
+
+.messenger-quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .field {
   display: flex;
   flex-direction: column;

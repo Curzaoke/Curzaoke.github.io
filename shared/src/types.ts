@@ -132,6 +132,18 @@ export interface SearchRelayDoc {
   updatedAt: number;
 }
 
+export interface BlockedGuestDoc {
+  id: string;
+  guestUid: string;
+  label: string;
+  reason: string;
+  permanent: boolean;
+  active: boolean;
+  createdAt: number;
+  unblockedAt: number | null;
+  expired?: boolean;
+}
+
 export interface FirebaseWebConfig {
   apiKey: string;
   authDomain: string;

@@ -1,5 +1,6 @@
 import { net } from 'electron';
 import type {
+  BlockedGuestDoc,
   CompactCatalogFile,
   GigPublicDoc,
   SongRequestDoc,
@@ -11,6 +12,7 @@ export interface BoothPollResponse {
   gig: GigPublicDoc;
   pin: string;
   requests: Array<SongRequestDoc & { id: string }>;
+  blockedGuests?: BlockedGuestDoc[];
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
   pendingSnippets: Array<{ videoId: string; createdAt: number }>;
 }
@@ -135,10 +137,34 @@ export async function completeCloudSearch(
   });
 }
 
-export async function blockGuestByRequest(requestId: string): Promise<{ ok: boolean }> {
+export async function blockGuestByRequest(
+  requestId: string,
+  options?: { permanent?: boolean; reason?: string }
+): Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc }> {
   return cloudRequest('/api/guests/block', {
     method: 'POST',
-    body: JSON.stringify({ requestId }),
+    body: JSON.stringify({
+      requestId,
+      permanent: Boolean(options?.permanent),
+      reason: options?.reason ?? '',
+    }),
+  });
+}
+
+export async function unblockGuestById(blockId: string): Promise<{ ok: boolean }> {
+  return cloudRequest('/api/guests/unblock', {
+    method: 'POST',
+    body: JSON.stringify({ blockId }),
+  });
+}
+
+export async function updateGuestBanStatus(
+  blockId: string,
+  updates: { active?: boolean; permanent?: boolean; reason?: string }
+): Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc | null }> {
+  return cloudRequest('/api/guests/ban-status', {
+    method: 'POST',
+    body: JSON.stringify({ blockId, ...updates }),
   });
 }
 

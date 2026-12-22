@@ -30,7 +30,10 @@ interface InboxPageProps {
   downloadingReqId: string | null;
   onApprove: (req: ResolvedRequest) => Promise<void>;
   onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
-  onBlockGuest: (req: ResolvedRequest) => Promise<void>;
+  onBlockGuest: (
+    req: ResolvedRequest,
+    options?: { permanent?: boolean; reason?: string }
+  ) => Promise<void>;
   onQuickDownload: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onAddTestRequest: () => void;
@@ -247,15 +250,27 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-xs text-red"
-                        title="Block this troll's phone & IP for tonight and clear their pending requests"
+                        className="btn btn-amber btn-xs"
+                        title="Pause this device for tonight (auto-resets next gig; unblock anytime)"
                         onClick={() => {
-                          onBlockGuest(req);
+                          onBlockGuest(req, { permanent: false, reason: customReason.trim() });
                           setDecliningId(null);
                           setCustomReason('');
                         }}
                       >
-                        <ShieldBan size={13} /> Block Device
+                        <ShieldBan size={13} /> Block Tonight
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-xs"
+                        title="Permanently ban this device & IP from all Curzaoke gigs"
+                        onClick={() => {
+                          onBlockGuest(req, { permanent: true, reason: customReason.trim() });
+                          setDecliningId(null);
+                          setCustomReason('');
+                        }}
+                      >
+                        🚫 Perma-Ban
                       </button>
                       <button
                         type="button"

@@ -1,4 +1,4 @@
-/* Curzaoke PWA Service Worker — High-Priority Stage Alerts + "On My Way!" Action */
+/* Curzaoke PWA Service Worker — High-Priority Heads-Up Stage Alerts + Quick Replies */
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -35,7 +35,7 @@ self.addEventListener('push', (event) => {
     (data.mode === 'now' || data.mode === 'next') && data.requestId
       ? [
           { action: 'on_my_way', title: '🎤 On My Way!' },
-          { action: 'open_queue', title: 'Open Curzaoke' },
+          { action: 'need_minute', title: '⏰ Need 1 Min!' },
         ]
       : [{ action: 'open_queue', title: 'Open Curzaoke' }];
 
@@ -59,7 +59,13 @@ self.addEventListener('notificationclick', (event) => {
   const d = (event.notification && event.notification.data) || {};
   event.notification.close();
 
-  if (event.action === 'on_my_way' && d.requestId && d.apiBase && d.guestUid) {
+  if (
+    (event.action === 'on_my_way' || event.action === 'need_minute') &&
+    d.requestId &&
+    d.apiBase &&
+    d.guestUid
+  ) {
+    const reply = event.action === 'need_minute' ? 'need_minute' : 'on_my_way';
     const endpoint =
       d.apiBase.replace(/\/+$/, '') +
       '/api/requests/' +
@@ -67,18 +73,31 @@ self.addEventListener('notificationclick', (event) => {
       '/on-my-way?gig=' +
       encodeURIComponent(d.gigId || 'main');
 
+    const ackTitle =
+      reply === 'need_minute'
+        ? '⏰ Told the DJ — 1 Minute!'
+        : '🚶 DJ Notified — Head to the Mic!';
+    const ackBody =
+      reply === 'need_minute'
+        ? 'Grab your drink and head towards the stage — your 1-minute countdown is live!'
+        : 'Your 60-second stage timer has started — see you on stage!';
+
     event.waitUntil(
       fetch(endpoint, {
         method: 'POST',
-        headers: { 'X-Guest-Uid': d.guestUid },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Guest-Uid': d.guestUid,
+        },
+        body: JSON.stringify({ reply }),
       })
         .catch(() => {})
         .then(() =>
-          self.registration.showNotification('🚶 DJ Notified — Head to the Mic!', {
-            body: 'Your 60-second stage timer has started — see you on stage!',
+          self.registration.showNotification(ackTitle, {
+            body: ackBody,
             icon: './icon-maskable-512.png',
             badge: './icon-192.png',
-            tag: 'curzaoke-on-my-way-ack',
+            tag: 'curzaoke-quick-reply-ack',
             silent: true,
           })
         )

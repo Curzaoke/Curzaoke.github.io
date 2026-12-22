@@ -15,18 +15,31 @@ import {
   Zap,
   UserX,
   ShieldBan,
+  ShieldCheck,
   Timer,
+  Ban,
+  Moon,
 } from 'lucide-react';
+import type { BlockedGuestDoc } from '@karaoke-desk/shared';
 import type { ResolvedRequest } from '../types';
 
 interface QueuePageProps {
   activeQueue: ResolvedRequest[];
   historyRequests: ResolvedRequest[];
+  blockedGuests: BlockedGuestDoc[];
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
   onNotifyUpNext: (req: ResolvedRequest) => Promise<void>;
   onCallSinger: (req: ResolvedRequest) => Promise<void>;
   onMissedStage: (req: ResolvedRequest) => Promise<void>;
-  onBlockGuest: (req: ResolvedRequest) => Promise<void>;
+  onBlockGuest: (
+    req: ResolvedRequest,
+    options?: { permanent?: boolean; reason?: string }
+  ) => Promise<void>;
+  onUnblockGuest: (entry: BlockedGuestDoc) => Promise<void>;
+  onUpdateGuestBan: (
+    entry: BlockedGuestDoc,
+    updates: { active?: boolean; permanent?: boolean; reason?: string }
+  ) => Promise<void>;
   onDelete: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
@@ -38,11 +51,14 @@ interface QueuePageProps {
 export const QueuePage: React.FC<QueuePageProps> = ({
   activeQueue,
   historyRequests,
+  blockedGuests,
   onSetStatus,
   onNotifyUpNext,
   onCallSinger,
   onMissedStage,
   onBlockGuest,
+  onUnblockGuest,
+  onUpdateGuestBan,
   onDelete,
   onOpenSourcing,
   onSyncVdjPlaylist,
@@ -50,12 +66,18 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onLaunchSimulator,
   onNotify,
 }) => {
-  const [showHistory, setShowHistory] = useState(false);
+  const [viewMode, setViewMode] = useState<'active' | 'history' | 'blocked'>('active');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const showHistory = viewMode === 'history';
+  const activeBlockedCount = blockedGuests.filter((b) => b.active).length;
+
   const hasLiveTimer = activeQueue.some(
-    (r) => r.status === 'playing' || Boolean(r.djNote?.startsWith('ON_MY_WAY::'))
+    (r) =>
+      r.status === 'playing' ||
+      Boolean(r.djNote?.startsWith('ON_MY_WAY::')) ||
+      Boolean(r.djNote?.startsWith('NEED_MIN::'))
   );
 
   useEffect(() => {
@@ -73,6 +95,19 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 
   const getStageTimerBadge = (req: ResolvedRequest) => {
     if (showHistory) return null;
+    const nmMatch = req.djNote?.match(/^NEED_MIN::(\d+)::/);
+    if (nmMatch) {
+      const startedAt = Number(nmMatch[1]);
+      const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
+      const remaining = Math.max(0, 60 - elapsedSec);
+      return (
+        <span className={`pill timer-pill ${remaining <= 0 ? 'pill-red' : 'pill-amber'}`}>
+          <Timer size={11} />{' '}
+          {remaining <= 0 ? '1 Min Elapsed — Ready?' : `⏰ Needs 1 Min • ${formatSec(remaining)}`}
+        </span>
+      );
+    }
+
     const owMatch = req.djNote?.match(/^ON_MY_WAY::(\d+)::/);
     if (owMatch) {
       const startedAt = Number(owMatch[1]);
@@ -137,25 +172,162 @@ export const QueuePage: React.FC<QueuePageProps> = ({
             <RefreshCw size={14} /> Sync VDJ Queue
           </button>
           <div className="segmented">
-          <button
-            type="button"
-            className={!showHistory ? 'active' : ''}
-            onClick={() => setShowHistory(false)}
-          >
-            Active Queue ({activeQueue.length})
-          </button>
-          <button
-            type="button"
-            className={showHistory ? 'active' : ''}
-            onClick={() => setShowHistory(true)}
-          >
-            History ({historyRequests.length})
-          </button>
-        </div>
+            <button
+              type="button"
+              className={viewMode === 'active' ? 'active' : ''}
+              onClick={() => setViewMode('active')}
+            >
+              Active Queue ({activeQueue.length})
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'history' ? 'active' : ''}
+              onClick={() => setViewMode('history')}
+            >
+              History ({historyRequests.length})
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'blocked' ? 'active' : ''}
+              onClick={() => setViewMode('blocked')}
+            >
+              Blocked ({activeBlockedCount})
+            </button>
+          </div>
         </div>
       </div>
 
-      {list.length === 0 ? (
+      {viewMode === 'blocked' ? (
+        blockedGuests.length === 0 ? (
+          <div className="empty-card">
+            <ShieldCheck size={34} className="muted-icon" />
+            <h3>No Blocked Devices Yet</h3>
+            <p className="muted-sm">
+              If someone wastes stage time or abuses the mic, block them for Tonight or issue a
+              Perma-Ban from Inbox, Queue, or History — full block history &amp; 1-click Unblock live
+              right here.
+            </p>
+          </div>
+        ) : (
+          <div className="queue-list">
+            {blockedGuests.map((entry) => (
+              <div
+                key={entry.id}
+                className={`queue-row ${entry.active && entry.permanent ? 'queue-row-permaban' : ''}`}
+              >
+                <div className="queue-order">
+                  {entry.active ? (entry.permanent ? '🚫' : '🌙') : '✓'}
+                </div>
+
+                <div className="queue-info">
+                  <div className="queue-title-row">
+                    <span className="queue-song">{entry.label}</span>
+                    {entry.active && entry.permanent ? (
+                      <span className="pill pill-red">
+                        <Ban size={11} /> PERMA-BAN
+                      </span>
+                    ) : entry.active ? (
+                      <span className="pill pill-amber">
+                        <Moon size={11} /> Blocked Tonight (14h)
+                      </span>
+                    ) : entry.expired ? (
+                      <span className="pill pill-muted">Expired (Previous Night)</span>
+                    ) : (
+                      <span className="pill pill-green">
+                        <ShieldCheck size={11} /> Unblocked
+                      </span>
+                    )}
+                  </div>
+                  <div className="queue-sub">
+                    <span>{entry.reason || 'Blocked by DJ'}</span>
+                    <span>
+                      • Blocked{' '}
+                      {new Date(entry.createdAt).toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    {!entry.active && entry.unblockedAt ? (
+                      <span>
+                        • Unblocked{' '}
+                        {new Date(entry.unblockedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="queue-controls">
+                  {entry.active ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-xs"
+                        onClick={() => onUnblockGuest(entry)}
+                        title="Allow this person's device to send requests again"
+                      >
+                        <ShieldCheck size={13} /> Unblock
+                      </button>
+                      {!entry.permanent ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-xs"
+                          onClick={() => onUpdateGuestBan(entry, { permanent: true, active: true })}
+                          title="Upgrade from Tonight-Only to Permanent Ban across all future gigs"
+                        >
+                          <Ban size={13} /> Make Perma-Ban
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() => onUpdateGuestBan(entry, { permanent: false, active: true })}
+                          title="Downgrade to Tonight-Only (14h)"
+                        >
+                          <Moon size={13} /> Tonight Only
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() =>
+                          onUpdateGuestBan(entry, {
+                            active: true,
+                            permanent: false,
+                            reason: 'Re-blocked for tonight',
+                          })
+                        }
+                      >
+                        <Moon size={13} /> Block Tonight
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-xs"
+                        onClick={() =>
+                          onUpdateGuestBan(entry, {
+                            active: true,
+                            permanent: true,
+                            reason: 'Repeat offender — Perma-Banned',
+                          })
+                        }
+                      >
+                        <Ban size={13} /> Perma-Ban
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : list.length === 0 ? (
         <div className="empty-card">
           <ListMusic size={34} className="muted-icon" />
           <h3>{showHistory ? 'No Completed or Declined Requests Yet' : 'Approved Queue is Empty'}</h3>
@@ -207,7 +379,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                   </div>
                   {req.djNote ? (
                     <div className="muted-xs" style={{ marginTop: 4 }}>
-                      DJ Note: {req.djNote.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|STAGE_CALL)::(?:\d+::)?/, '')}
+                      DJ Note: {req.djNote.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|NEED_MIN|STAGE_CALL)::(?:\d+::)?/, '')}
                     </div>
                   ) : null}
                 </div>
@@ -313,21 +485,40 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                         <Check size={13} /> Done
                       </button>
                       {confirmBlockId === req.id ? (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-xs"
-                          onClick={() => {
-                            onBlockGuest(req);
-                            setConfirmBlockId(null);
-                          }}
-                        >
-                          <ShieldBan size={13} /> Confirm Block
-                        </button>
+                        <div className="btn-row" style={{ gap: 5 }}>
+                          <button
+                            type="button"
+                            className="btn btn-amber btn-xs"
+                            onClick={() => {
+                              onBlockGuest(req, { permanent: false });
+                              setConfirmBlockId(null);
+                            }}
+                          >
+                            <Moon size={12} /> Tonight
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-xs"
+                            onClick={() => {
+                              onBlockGuest(req, { permanent: true });
+                              setConfirmBlockId(null);
+                            }}
+                          >
+                            <Ban size={12} /> Perma-Ban
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => setConfirmBlockId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
                           className="icon-btn text-red"
-                          title="Block this singer's phone & IP for tonight"
+                          title="Block this singer's device (Tonight or Perma-Ban)"
                           onClick={() => setConfirmBlockId(req.id)}
                         >
                           <ShieldBan size={15} />
@@ -337,16 +528,26 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                   ) : (
                     <>
                       {confirmBlockId === req.id ? (
-                        <>
+                        <div className="btn-row" style={{ gap: 5 }}>
+                          <button
+                            type="button"
+                            className="btn btn-amber btn-xs"
+                            onClick={() => {
+                              onBlockGuest(req, { permanent: false });
+                              setConfirmBlockId(null);
+                            }}
+                          >
+                            <Moon size={12} /> Tonight
+                          </button>
                           <button
                             type="button"
                             className="btn btn-danger btn-xs"
                             onClick={() => {
-                              onBlockGuest(req);
+                              onBlockGuest(req, { permanent: true });
                               setConfirmBlockId(null);
                             }}
                           >
-                            <ShieldBan size={13} /> Block {req.singerName}
+                            <Ban size={12} /> Perma-Ban
                           </button>
                           <button
                             type="button"
@@ -355,12 +556,12 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                           >
                             Cancel
                           </button>
-                        </>
+                        </div>
                       ) : (
                         <button
                           type="button"
                           className="btn btn-secondary btn-xs text-red"
-                          title="Block this singer's device & IP for tonight (even after their song finished)"
+                          title="Block this singer's device (Tonight or Perma-Ban)"
                           onClick={() => setConfirmBlockId(req.id)}
                         >
                           <ShieldBan size={13} /> Block Device

@@ -44,8 +44,10 @@ import {
   pollCloudBooth,
   publishCatalogToCloud,
   reportSnippetError,
+  unblockGuestById,
   updateCloudGig,
   updateCloudRequest,
+  updateGuestBanStatus,
   uploadSnippetToCloud,
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
@@ -86,8 +88,8 @@ const DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAWElEQVR42mP8z8DwnwENMNJSwaiBUQNGDRg1YNSAUQNGDRg1YNSAUQPoawD7////GejJw4cP/9PTgP///zPQk0fLglEDRg0YNWDUgFEDRg0YNWDUgFED6GsAAJv5D9u57Y2eAAAAAElFTkSuQmCC';
 
 function getAppIconPath(): string {
-  const distIcon = path.join(__dirname, '..', 'dist', 'curzaoke-gold.jpg');
-  const publicIcon = path.join(__dirname, '..', 'public', 'curzaoke-gold.jpg');
+  const distIcon = path.join(__dirname, '..', 'dist', 'curzaoke-icon.png');
+  const publicIcon = path.join(__dirname, '..', 'public', 'curzaoke-icon.png');
   return app.isPackaged ? distIcon : publicIcon;
 }
 
@@ -523,9 +525,10 @@ function renderDockPillHtml(): string {
     let offsetY = 0;
 
     document.querySelectorAll('.rz').forEach((el) => {
-      el.addEventListener('mousedown', (e) => {
+      el.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
         e.stopPropagation();
+        try { el.setPointerCapture(e.pointerId); } catch {}
         resizingCorner = el.dataset.corner;
         startScreenX = e.screenX;
         startScreenY = e.screenY;
@@ -533,8 +536,9 @@ function renderDockPillHtml(): string {
       });
     });
 
-    stage.addEventListener('mousedown', (e) => {
+    stage.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || resizingCorner) return;
+      try { stage.setPointerCapture(e.pointerId); } catch {}
       down = true;
       dragging = false;
       startScreenX = e.screenX;
@@ -543,7 +547,7 @@ function renderDockPillHtml(): string {
       offsetY = e.clientY;
     });
 
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (resizingCorner && window.karaokeApi) {
         const dx = e.screenX - startScreenX;
         const dy = e.screenY - startScreenY;
@@ -566,7 +570,7 @@ function renderDockPillHtml(): string {
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('pointerup', (e) => {
       if (resizingCorner) {
         resizingCorner = null;
         return;
@@ -713,16 +717,20 @@ async function ensureDockPillWindow(): Promise<void> {
     height: initialSize,
     x: work.x + work.width - initialSize - 16,
     y: work.y + 18,
-    title: '',
+    type: 'toolbar',
     frame: false,
     transparent: true,
-    backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    focusable: false,
     thickFrame: false,
     hasShadow: false,
     roundedCorners: false,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -730,7 +738,8 @@ async function ensureDockPillWindow(): Promise<void> {
       sandbox: false,
     },
   });
-  dockPillWindow.setBackgroundColor('#00000000');
+  dockPillWindow.setMenu(null);
+  dockPillWindow.setMenuBarVisibility(false);
   dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
 
   dockPillWindow.on('moved', () => {
@@ -1122,7 +1131,19 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('cloud:deleteRequest', (_e, requestId: string) => deleteCloudRequest(requestId));
 
-  ipcMain.handle('cloud:blockGuest', (_e, requestId: string) => blockGuestByRequest(requestId));
+  ipcMain.handle(
+    'cloud:blockGuest',
+    (_e, requestId: string, options?: { permanent?: boolean; reason?: string }) =>
+      blockGuestByRequest(requestId, options)
+  );
+
+  ipcMain.handle('cloud:unblockGuest', (_e, blockId: string) => unblockGuestById(blockId));
+
+  ipcMain.handle(
+    'cloud:updateGuestBan',
+    (_e, blockId: string, updates: { active?: boolean; permanent?: boolean; reason?: string }) =>
+      updateGuestBanStatus(blockId, updates)
+  );
 
   ipcMain.handle(
     'cloud:completeSearch',
@@ -1247,7 +1268,7 @@ function registerIpcHandlers(): void {
       let logoDataUrl = '';
       try {
         const buf = await fs.readFile(getAppIconPath());
-        logoDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
+        logoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
       } catch {
         // optional
       }
@@ -1367,8 +1388,7 @@ function registerIpcHandlers(): void {
       positionDrawerAnchoredToPill();
     }
   });
-  ipcMain.on('dock:openPillMenu', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+  ipcMain.on('dock:openPillMenu', () => {
     const menu = Menu.buildFromTemplate([
       {
         label: vdjDrawerOpen ? 'Hide Curzaoke Drawer' : 'Open Curzaoke Drawer',
@@ -1392,7 +1412,7 @@ function registerIpcHandlers(): void {
         },
       },
     ]);
-    menu.popup({ window: win ?? undefined });
+    menu.popup();
   });
   ipcMain.handle('dock:setContentHeight', (_e, heightPx: number) => {
     const next = Math.max(330, Math.min(860, Math.round(heightPx)));
@@ -1495,7 +1515,7 @@ function registerIpcHandlers(): void {
       let logoDataUrl = '';
       try {
         const buf = await fs.readFile(getAppIconPath());
-        logoDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
+        logoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
       } catch {
         // ignore
       }
@@ -1537,6 +1557,12 @@ function registerIpcHandlers(): void {
       return { open: true, onSecondaryDisplay: secondary.id !== primary.id };
     }
   );
+}
+
+// Brand Windows taskbar grouping, jump list & toast identity cleanly
+app.setName('Curzaoke Collection');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.curzaoke.collection');
 }
 
 // Keep V8 memory lean so VirtualDJ always has maximum headroom for video decks

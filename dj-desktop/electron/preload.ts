@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BlockedGuestDoc,
   GigPublicDoc,
   LocalTrack,
   SongRequestDoc,
@@ -55,7 +56,15 @@ export interface KaraokeDesktopApi {
     pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
   }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
-  blockGuestByRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  blockGuestByRequest: (
+    requestId: string,
+    options?: { permanent?: boolean; reason?: string }
+  ) => Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc }>;
+  unblockGuest: (blockId: string) => Promise<{ ok: boolean }>;
+  updateGuestBan: (
+    blockId: string,
+    updates: { active?: boolean; permanent?: boolean; reason?: string }
+  ) => Promise<{ ok: boolean; blockedGuest?: BlockedGuestDoc | null }>;
   completeCloudSearch: (
     searchId: string,
     payload: { status: 'done' | 'error'; results?: YouTubeSearchResult[]; error?: string }
@@ -152,7 +161,10 @@ const api: KaraokeDesktopApi = {
   updateCloudRequest: (requestId, updates) =>
     ipcRenderer.invoke('cloud:updateRequest', requestId, updates),
   deleteCloudRequest: (requestId) => ipcRenderer.invoke('cloud:deleteRequest', requestId),
-  blockGuestByRequest: (requestId) => ipcRenderer.invoke('cloud:blockGuest', requestId),
+  blockGuestByRequest: (requestId, options) =>
+    ipcRenderer.invoke('cloud:blockGuest', requestId, options),
+  unblockGuest: (blockId) => ipcRenderer.invoke('cloud:unblockGuest', blockId),
+  updateGuestBan: (blockId, updates) => ipcRenderer.invoke('cloud:updateGuestBan', blockId, updates),
   completeCloudSearch: (searchId, payload) =>
     ipcRenderer.invoke('cloud:completeSearch', searchId, payload),
   searchYouTube: (query, limit) => ipcRenderer.invoke('youtube:search', query, limit),

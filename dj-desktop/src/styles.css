@@ -1698,6 +1698,11 @@ code,
   color: #fde68a;
 }
 
+.queue-row-permaban {
+  border-color: rgba(239, 68, 68, 0.5) !important;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.12), rgba(11, 17, 36, 0.94)) !important;
+}
+
 /* Visual Download Filename Pill Builder */
 .filename-builder-card {
   display: flex;
