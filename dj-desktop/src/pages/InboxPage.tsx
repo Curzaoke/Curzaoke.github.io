@@ -59,6 +59,10 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   const [sortFairFirst, setSortFairFirst] = useState(true);
 
   const getFairness = (req: ResolvedRequest): SingerFairnessInfo => {
+    if (req.guestUid && req.guestUid !== 'dj_booth' && req.guestUid !== 'local_tester') {
+      const byUid = singerFairness[`uid:${req.guestUid}`];
+      if (byUid) return byUid;
+    }
     const key = req.singerName.trim().toLowerCase();
     return singerFairness[key] ?? { sungOrQueuedTonight: 0, completedTonight: 0 };
   };

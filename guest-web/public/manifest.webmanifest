@@ -1,0 +1,24 @@
+{
+  "name": "Curzaoke — Everybody's a Star",
+  "short_name": "Curzaoke",
+  "description": "Browse the Curzaoke karaoke songbook, preview tracks, request songs, and get stage alerts when it's your turn to sing!",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#03060f",
+  "theme_color": "#050814",
+  "icons": [
+    {
+      "src": "./curzaoke-pick.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import {
   BellRing,
   BellOff,
   RotateCcw,
+  Smartphone,
 } from 'lucide-react';
 import type { SongRequestDoc } from '@karaoke-desk/shared';
 
@@ -17,9 +18,13 @@ interface MyRequestsProps {
   requests: SongRequestDoc[];
   acceptingRequests: boolean;
   stageAlertsEnabled: boolean;
+  pushSubscribed: boolean;
+  canInstallPwa: boolean;
+  isIosSafariBrowser: boolean;
   browserNotifPermission: NotificationPermission | 'unsupported';
   onEnableStageAlerts: () => Promise<void>;
   onDisableStageAlerts: () => void;
+  onInstallPwa: () => Promise<void>;
   onCancel: (requestId: string) => Promise<void>;
   onReRequest: (req: SongRequestDoc) => Promise<void>;
 }
@@ -65,50 +70,72 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
   requests,
   acceptingRequests,
   stageAlertsEnabled,
+  pushSubscribed,
+  canInstallPwa,
+  isIosSafariBrowser,
   browserNotifPermission,
   onEnableStageAlerts,
   onDisableStageAlerts,
+  onInstallPwa,
   onCancel,
   onReRequest,
 }) => {
   const alertCard = (
-    <div className={`stage-alert-banner ${stageAlertsEnabled ? 'active' : ''}`}>
-      <div className="stage-alert-copy">
-        <div className="label-inline">
-          {stageAlertsEnabled ? (
-            <BellRing size={16} className="text-gold" />
-          ) : (
-            <Bell size={16} className="muted-icon" />
-          )}
-          <strong>
-            {stageAlertsEnabled ? 'Turn-to-Sing Alerts Active' : 'Get Notified When It’s Your Turn'}
-          </strong>
+    <div className="stack-md">
+      <div className={`stage-alert-banner ${stageAlertsEnabled ? 'active' : ''}`}>
+        <div className="stage-alert-copy">
+          <div className="label-inline">
+            {stageAlertsEnabled ? (
+              <BellRing size={16} className="text-gold" />
+            ) : (
+              <Bell size={16} className="muted-icon" />
+            )}
+            <strong>
+              {pushSubscribed
+                ? 'Lock-Screen Push Alerts Active!'
+                : stageAlertsEnabled
+                  ? 'Stage Turn Alerts Active'
+                  : 'Get Notified When It’s Your Turn'}
+            </strong>
+          </div>
+          <div className="muted-text" style={{ margin: '3px 0 0', fontSize: '0.79rem' }}>
+            {pushSubscribed
+              ? 'Even if your phone is locked or you’re in another app, we’ll buzz your lock screen when you’re Up Next or called to the mic!'
+              : stageAlertsEnabled && browserNotifPermission === 'granted'
+                ? 'Tap Notify Me to activate background push alerts, or keep this page open for live chime + vibration alerts.'
+                : isIosSafariBrowser
+                  ? 'iPhone tip: tap Share → “Add to Home Screen” to install Curzaoke and get real lock-screen alerts!'
+                  : 'Turn on alerts so your phone buzzes when it’s your turn on stage — even if you’re away from your browser.'}
+          </div>
         </div>
-        <div className="muted-text" style={{ margin: '3px 0 0', fontSize: '0.79rem' }}>
-          {stageAlertsEnabled
-            ? browserNotifPermission === 'granted'
-              ? 'Your phone will chime, vibrate, and pop a notification when you’re Up Next or called to the mic!'
-              : 'Keep this tab open — we’ll chime, vibrate, and flash your screen when it’s your turn to sing!'
-            : 'Turn on alerts so you never miss your slot when the DJ calls you up to the mic.'}
-        </div>
+        {pushSubscribed ? (
+          <button
+            type="button"
+            className="btn btn-xs btn-secondary"
+            onClick={onDisableStageAlerts}
+          >
+            <BellOff size={13} /> Mute
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-xs btn-primary"
+            onClick={onEnableStageAlerts}
+          >
+            <BellRing size={13} /> Notify Me
+          </button>
+        )}
       </div>
-      {stageAlertsEnabled ? (
-        <button
-          type="button"
-          className="btn btn-xs btn-secondary"
-          onClick={onDisableStageAlerts}
-        >
-          <BellOff size={13} /> Mute
+
+      {canInstallPwa ? (
+        <button type="button" className="pwa-install-banner" onClick={onInstallPwa}>
+          <Smartphone size={17} className="text-gold" />
+          <div>
+            <strong>Add Curzaoke App to Your Home Screen</strong>
+            <span>Instant 1-tap access &amp; background lock-screen stage alerts</span>
+          </div>
         </button>
-      ) : (
-        <button
-          type="button"
-          className="btn btn-xs btn-primary"
-          onClick={onEnableStageAlerts}
-        >
-          <BellRing size={13} /> Notify Me
-        </button>
-      )}
+      ) : null}
     </div>
   );
 

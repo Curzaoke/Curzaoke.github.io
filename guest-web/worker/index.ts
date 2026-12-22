@@ -7,11 +7,102 @@ import {
   type SongRequestDoc,
   type YouTubeSearchResult,
 } from '@karaoke-desk/shared';
+import { sendWebPushNotification, type WebPushPayload } from './webPush';
 
 interface WorkerEnv {
   DB: D1Database;
   CATALOG_KV: KVNamespace;
   DJ_ADMIN_KEY: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_JWK?: string;
+}
+
+const DEFAULT_VAPID_PUBLIC_KEY =
+  'BB7Hj3Z2rVjzceCorsU8V8aOgxal0880rGaUhSBUV6utNDQPJsT1NUtPZrtUda38GtwpwaZh_J-fA-54Udb1cXo';
+
+const EDGE_ANDROID_VER = '20.10.38';
+const EDGE_ANDROID_UA = `com.google.android.youtube/${EDGE_ANDROID_VER} (Linux; U; Android 11) gzip`;
+
+async function tryEdgeDirectKaraokeAudio(videoId: string): Promise<ArrayBuffer | null> {
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': EDGE_ANDROID_UA,
+        'X-YouTube-Client-Name': '3',
+        'X-YouTube-Client-Version': EDGE_ANDROID_VER,
+      },
+      body: JSON.stringify({
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
+        context: {
+          client: {
+            clientName: 'ANDROID',
+            clientVersion: EDGE_ANDROID_VER,
+            androidSdkVersion: 30,
+            hl: 'en',
+            gl: 'GB',
+          },
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      playabilityStatus?: { status?: string };
+      streamingData?: {
+        adaptiveFormats?: Array<{ itag?: number; url?: string; mimeType?: string }>;
+        formats?: Array<{ itag?: number; url?: string }>;
+      };
+    };
+    if (data.playabilityStatus?.status !== 'OK') return null;
+    const af = data.streamingData?.adaptiveFormats ?? [];
+    const picked =
+      af.find((f) => f.itag === 139 && f.url) ??
+      af.find((f) => f.itag === 140 && f.url) ??
+      af.find((f) => f.mimeType?.startsWith('audio/mp4') && f.url) ??
+      (data.streamingData?.formats ?? []).find((f) => f.itag === 18 && f.url);
+    if (!picked?.url) return null;
+
+    const audioRes = await fetch(picked.url, {
+      headers: { 'User-Agent': EDGE_ANDROID_UA },
+    });
+    if (!audioRes.ok) return null;
+    const ab = await audioRes.arrayBuffer();
+    if (ab.byteLength < 15_000 || ab.byteLength > 10 * 1024 * 1024) return null;
+    return ab;
+  } catch {
+    return null;
+  }
+}
+
+async function notifyGuestWebPush(
+  env: WorkerEnv,
+  gigId: string,
+  guestUid: string,
+  payload: WebPushPayload
+): Promise<void> {
+  const pubKey = env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
+  const privJwk = env.VAPID_PRIVATE_JWK || '';
+  if (!pubKey || !privJwk || !guestUid) return;
+
+  try {
+    const subs = await env.DB.prepare(
+      `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE gig_id = ? AND guest_uid = ? LIMIT 10`
+    )
+      .bind(gigId, guestUid)
+      .all<{ id: string; endpoint: string; p256dh: string; auth: string }>();
+
+    for (const sub of subs.results ?? []) {
+      const res = await sendWebPushNotification(sub, payload, pubKey, privJwk);
+      if (res.gone) {
+        await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
+      }
+    }
+  } catch {
+    // ignore background push failure
+  }
 }
 
 interface GigRow {
@@ -362,7 +453,7 @@ async function searchYouTubeDirectly(rawQuery: string, limit = 8): Promise<YouTu
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -733,7 +824,7 @@ export default {
           return jsonResponse({ error: 'Invalid videoId' }, 400);
         }
 
-        // Fast path: already cached in Cloudflare KV!
+        // Fast path 1: already cached in Cloudflare KV!
         const kvMeta = await env.CATALOG_KV.getWithMetadata<{ isTrimmed?: boolean }>(
           `snippet:${videoId}`,
           'arrayBuffer'
@@ -743,6 +834,21 @@ export default {
             videoId,
             status: 'ready',
             isTrimmed: Boolean(kvMeta.metadata?.isTrimmed),
+            streamUrl: `/api/snippets/${encodeURIComponent(videoId)}`,
+          });
+        }
+
+        // Fast path 2: try Cloudflare Edge direct Android audio extraction (~0.4s, zero laptop wait!)
+        const edgeAudio = await tryEdgeDirectKaraokeAudio(videoId);
+        if (edgeAudio) {
+          await env.CATALOG_KV.put(`snippet:${videoId}`, edgeAudio, {
+            expirationTtl: SNIPPET_TTL_SECONDS,
+            metadata: { isTrimmed: false, uploadedAt: Date.now(), source: 'edge' },
+          });
+          return jsonResponse({
+            videoId,
+            status: 'ready',
+            isTrimmed: false,
             streamUrl: `/api/snippets/${encodeURIComponent(videoId)}`,
           });
         }
@@ -894,7 +1000,122 @@ export default {
         }
       }
 
-      // 5. DJ Block Troll Device/IP (1-click ban from Inbox)
+      // 4c. PWA Web Push Subscription Endpoints
+      if (path === '/api/push/vapid-key' && request.method === 'GET') {
+        return jsonResponse({
+          publicKey: env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY,
+        });
+      }
+
+      if (path === '/api/push/subscribe') {
+        const guestUid = (
+          request.headers.get('X-Guest-Uid') ??
+          url.searchParams.get('guestUid') ??
+          ''
+        ).trim();
+        if (!guestUid || guestUid.length > 128) {
+          return jsonResponse({ error: 'Missing guestUid' }, 400);
+        }
+
+        if (request.method === 'POST') {
+          const body = await readJsonBody<{
+            endpoint?: string;
+            keys?: { p256dh?: string; auth?: string };
+          }>(request);
+          const endpoint = (body.endpoint ?? '').trim();
+          const p256dh = (body.keys?.p256dh ?? '').trim();
+          const auth = (body.keys?.auth ?? '').trim();
+          if (!/^https:\/\//i.test(endpoint) || !p256dh || !auth) {
+            return jsonResponse({ error: 'Invalid push subscription' }, 400);
+          }
+
+          const now = Date.now();
+          await env.DB.prepare(
+            `INSERT INTO push_subscriptions (id, gig_id, guest_uid, endpoint, p256dh, auth, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(endpoint) DO UPDATE SET
+               gig_id = excluded.gig_id,
+               guest_uid = excluded.guest_uid,
+               p256dh = excluded.p256dh,
+               auth = excluded.auth,
+               created_at = excluded.created_at`
+          )
+            .bind(crypto.randomUUID(), gigId, guestUid, endpoint, p256dh, auth, now)
+            .run();
+
+          return jsonResponse({ ok: true });
+        }
+
+        if (request.method === 'DELETE') {
+          await env.DB.prepare(
+            `DELETE FROM push_subscriptions WHERE gig_id = ? AND guest_uid = ?`
+          )
+            .bind(gigId, guestUid)
+            .run();
+          return jsonResponse({ ok: true });
+        }
+      }
+
+      // 4d. Locked Stage Name Profile Per Device (Stops fake / multiple names for fair rotation!)
+      if (path === '/api/profile') {
+        const guestUid = (
+          request.headers.get('X-Guest-Uid') ??
+          url.searchParams.get('guestUid') ??
+          ''
+        ).trim();
+        if (!guestUid || guestUid.length > 128) {
+          return jsonResponse({ error: 'Missing guestUid' }, 400);
+        }
+
+        if (request.method === 'GET') {
+          const row = await env.DB.prepare(
+            `SELECT singer_name FROM guest_profiles WHERE gig_id = ? AND guest_uid = ?`
+          )
+            .bind(gigId, guestUid)
+            .first<{ singer_name: string }>();
+          return jsonResponse({ lockedName: row?.singer_name ?? null });
+        }
+
+        if (request.method === 'POST') {
+          const existing = await env.DB.prepare(
+            `SELECT singer_name FROM guest_profiles WHERE gig_id = ? AND guest_uid = ?`
+          )
+            .bind(gigId, guestUid)
+            .first<{ singer_name: string }>();
+          if (existing?.singer_name) {
+            return jsonResponse({ lockedName: existing.singer_name, alreadyLocked: true });
+          }
+
+          const body = await readJsonBody<{ singerName?: string }>(request);
+          const candidate = (body.singerName ?? '').trim().slice(0, 60);
+          if (candidate.length < 2) {
+            return jsonResponse({ error: 'Please enter your stage name (at least 2 letters).' }, 400);
+          }
+
+          const mod = moderateGuestSubmission({
+            singerName: candidate,
+            songTitle: 'Check',
+            artist: 'Check',
+            notes: '',
+            inLibrary: true,
+          });
+          if (!mod.allowed) {
+            return jsonResponse({ error: mod.reason || 'Please use a clean stage name.' }, 400);
+          }
+
+          const ipHash = await hashClientIp(request, gigId);
+          await env.DB.prepare(
+            `INSERT INTO guest_profiles (gig_id, guest_uid, ip_hash, singer_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+            .bind(gigId, guestUid, ipHash, candidate, Date.now())
+            .run();
+
+          return jsonResponse({ lockedName: candidate, alreadyLocked: false }, 201);
+        }
+      }
+
+      // 5. DJ Block Troll Device/IP (1-click ban from Inbox, Queue, or History!)
       if (path === '/api/guests/block' && request.method === 'POST') {
         if (!(await isDjAuthorized(request, env))) {
           return jsonResponse({ error: 'Unauthorized' }, 401);
@@ -929,18 +1150,18 @@ export default {
           )
           .run();
 
-        // Automatically decline all pending requests from this guest/IP
+        // Automatically remove all pending, approved, AND playing requests from this device/IP
         if (reqRow.ip_hash) {
           await env.DB.prepare(
             `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
-             WHERE gig_id = ? AND status = 'pending' AND (guest_uid = ? OR ip_hash = ?)`
+             WHERE gig_id = ? AND status IN ('pending', 'approved', 'playing') AND (guest_uid = ? OR ip_hash = ?)`
           )
             .bind(now, gigId, reqRow.guest_uid, reqRow.ip_hash)
             .run();
         } else {
           await env.DB.prepare(
             `UPDATE requests SET status = 'declined', dj_note = 'Blocked by DJ', updated_at = ?
-             WHERE gig_id = ? AND status = 'pending' AND guest_uid = ?`
+             WHERE gig_id = ? AND status IN ('pending', 'approved', 'playing') AND guest_uid = ?`
           )
             .bind(now, gigId, reqRow.guest_uid)
             .run();
@@ -1151,6 +1372,26 @@ export default {
             }
           }
 
+          // Server-side Stage Name Lock: enforce locked stage name per device for fair rotation!
+          let effectiveSingerName = singerName;
+          if (!isDj) {
+            const profileRow = await env.DB.prepare(
+              `SELECT singer_name FROM guest_profiles WHERE gig_id = ? AND guest_uid = ?`
+            )
+              .bind(gigId, guestUid)
+              .first<{ singer_name: string }>();
+            if (profileRow?.singer_name) {
+              effectiveSingerName = profileRow.singer_name;
+            } else {
+              await env.DB.prepare(
+                `INSERT OR IGNORE INTO guest_profiles (gig_id, guest_uid, ip_hash, singer_name, created_at)
+                 VALUES (?, ?, ?, ?, ?)`
+              )
+                .bind(gigId, guestUid, ipHash, singerName, Date.now())
+                .run();
+            }
+          }
+
           const id = crypto.randomUUID();
           const now = Date.now();
           const trackId =
@@ -1172,7 +1413,7 @@ export default {
               gigId,
               guestUid,
               ipHash,
-              singerName,
+              effectiveSingerName,
               songTitle,
               artist,
               trackId,
@@ -1193,7 +1434,7 @@ export default {
               request: {
                 id,
                 guestUid,
-                singerName,
+                singerName: effectiveSingerName,
                 songTitle,
                 artist,
                 trackId,
@@ -1281,6 +1522,56 @@ export default {
           )
             .bind(requestId, gigId)
             .first<RequestRow>();
+
+          // Fire real background Web Push notifications (even when guest's phone screen is locked!)
+          if (updated) {
+            if (status === 'playing' && (existing.status !== 'playing' || djNote !== existing.dj_note)) {
+              ctx.waitUntil(
+                notifyGuestWebPush(env, gigId, updated.guest_uid, {
+                  title: `🎤 IT'S YOUR TURN, ${updated.singer_name.toUpperCase()}!`,
+                  body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Head up to the Curzaoke stage now!`,
+                  tag: `stage-now-${updated.id}`,
+                  url: './?tab=mine',
+                })
+              );
+            } else if (
+              djNote.startsWith('MISSED_STAGE::') &&
+              !existing.dj_note.startsWith('MISSED_STAGE::')
+            ) {
+              ctx.waitUntil(
+                notifyGuestWebPush(env, gigId, updated.guest_uid, {
+                  title: `⏰ Missed Your Turn on Stage!`,
+                  body: `Still want to sing "${updated.song_title}"? Tap here to re-request it!`,
+                  tag: `stage-missed-${updated.id}`,
+                  url: './?tab=mine',
+                })
+              );
+            }
+
+            // When current song ends/declines or a song starts playing, notify the #1 Up Next singer!
+            if (
+              (status === 'done' || status === 'declined' || status === 'playing') &&
+              status !== existing.status
+            ) {
+              ctx.waitUntil(
+                (async () => {
+                  const nextUp = await env.DB.prepare(
+                    `SELECT * FROM requests WHERE gig_id = ? AND status = 'approved' ORDER BY created_at ASC LIMIT 1`
+                  )
+                    .bind(gigId)
+                    .first<RequestRow>();
+                  if (nextUp && nextUp.id !== updated.id) {
+                    await notifyGuestWebPush(env, gigId, nextUp.guest_uid, {
+                      title: `⚡ GET READY, ${nextUp.singer_name.toUpperCase()} — YOU'RE UP NEXT!`,
+                      body: `"${nextUp.song_title}" is next on the Curzaoke stage!`,
+                      tag: `stage-next-${nextUp.id}`,
+                      url: './?tab=mine',
+                    });
+                  }
+                })()
+              );
+            }
+          }
 
           return jsonResponse({ request: updated ? toRequestDoc(updated) : null });
         }

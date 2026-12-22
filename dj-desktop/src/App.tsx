@@ -217,7 +217,7 @@ export const App: React.FC = () => {
         if (!cancelled) runPoll();
       });
 
-    const interval = window.setInterval(runPoll, 2500);
+    const interval = window.setInterval(runPoll, 1300);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -287,12 +287,11 @@ export const App: React.FC = () => {
     [resolvedRequests]
   );
 
-  // Rotation Fairness Indicator: count how many songs each singer has already sung or queued tonight
+  // Rotation Fairness Indicator: count songs per device (guestUid) AND singer name tonight!
   const singerFairness = useMemo(() => {
     const map: Record<string, SingerFairnessInfo> = {};
-    for (const r of resolvedRequests) {
-      const key = r.singerName.trim().toLowerCase();
-      if (!key) continue;
+    const addCount = (key: string, r: ResolvedRequest) => {
+      if (!key) return;
       if (!map[key]) {
         map[key] = { sungOrQueuedTonight: 0, completedTonight: 0 };
       }
@@ -301,6 +300,12 @@ export const App: React.FC = () => {
       }
       if (r.status === 'done' || r.status === 'playing') {
         map[key].completedTonight += 1;
+      }
+    };
+    for (const r of resolvedRequests) {
+      addCount(r.singerName.trim().toLowerCase(), r);
+      if (r.guestUid && r.guestUid !== 'dj_booth' && r.guestUid !== 'local_tester') {
+        addCount(`uid:${r.guestUid}`, r);
       }
     }
     return map;
@@ -541,7 +546,8 @@ export const App: React.FC = () => {
       await window.karaokeApi.blockGuestByRequest(req.id);
       setRemoteRequests((prev) =>
         prev.map((r) =>
-          r.guestUid === req.guestUid && r.status === 'pending'
+          r.guestUid === req.guestUid &&
+          (r.status === 'pending' || r.status === 'approved' || r.status === 'playing')
             ? { ...r, status: 'declined', djNote: 'Blocked by DJ' }
             : r
         )
@@ -549,7 +555,7 @@ export const App: React.FC = () => {
     } else {
       setLocalTestRequests((prev) => prev.filter((r) => r.id !== req.id));
     }
-    notify(`Blocked "${req.singerName}" from sending further requests tonight.`);
+    notify(`Blocked "${req.singerName}"'s phone & IP for the rest of tonight!`);
   };
 
   const handleDeleteRequest = async (req: ResolvedRequest) => {
@@ -1040,6 +1046,7 @@ export const App: React.FC = () => {
               onSetStatus={(req, status) => mutateRequest(req, { status })}
               onCallSinger={handleCallSinger}
               onMissedStage={handleMissedStage}
+              onBlockGuest={handleBlockGuest}
               onDelete={handleDeleteRequest}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}

@@ -14,6 +14,7 @@ interface RequestModalProps {
   pinRequired: boolean;
   acceptingRequests: boolean;
   initialSingerName: string;
+  singerNameLocked?: boolean;
   initialPin: string;
   onClose: () => void;
   onSubmit: (payload: {
@@ -36,6 +37,7 @@ export const RequestModal: React.FC<RequestModalProps> = ({
   pinRequired,
   acceptingRequests,
   initialSingerName,
+  singerNameLocked = false,
   initialPin,
   onClose,
   onSubmit,
@@ -48,13 +50,14 @@ export const RequestModal: React.FC<RequestModalProps> = ({
 
   if (!track && !customDraft) return null;
 
+  const effectiveName = (singerNameLocked && initialSingerName ? initialSingerName : singerName).trim();
   const isLibrary = Boolean(track);
   const artist = track ? track.artist : customDraft?.artist ?? '';
   const songTitle = track ? track.title : customDraft?.title ?? '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!singerName.trim()) {
+    if (!effectiveName) {
       setError('Please enter your singer name.');
       return;
     }
@@ -63,7 +66,7 @@ export const RequestModal: React.FC<RequestModalProps> = ({
       return;
     }
     const mod = moderateGuestSubmission({
-      singerName: singerName.trim(),
+      singerName: effectiveName,
       songTitle,
       artist,
       notes: notes.trim(),
@@ -77,7 +80,7 @@ export const RequestModal: React.FC<RequestModalProps> = ({
     setSubmitting(true);
     try {
       await onSubmit({
-        singerName: singerName.trim(),
+        singerName: effectiveName,
         artist,
         songTitle,
         trackId: track?.id ?? null,
@@ -155,24 +158,34 @@ export const RequestModal: React.FC<RequestModalProps> = ({
         ) : null}
 
         <form onSubmit={handleSubmit} className="stack-md">
-          <label className="field">
-            <span>Your Name (Singer / Group) *</span>
-            <input
-              type="text"
-              placeholder="e.g. Sarah, or Brad & Tom"
-              value={singerName}
-              onChange={(e) => setSingerName(e.target.value)}
-              maxLength={60}
-              autoFocus
-              required
-            />
-          </label>
+          {singerNameLocked && initialSingerName ? (
+            <div className="locked-name-chip">
+              <Lock size={14} className="text-gold" />
+              <div>
+                <strong>Singing as: {initialSingerName}</strong>
+                <span>Locked to this phone tonight for fair queue rotation</span>
+              </div>
+            </div>
+          ) : (
+            <label className="field">
+              <span>Your Stage Name (Locked for Tonight) *</span>
+              <input
+                type="text"
+                placeholder="e.g. Sarah, or Brad"
+                value={singerName}
+                onChange={(e) => setSingerName(e.target.value)}
+                maxLength={60}
+                autoFocus
+                required
+              />
+            </label>
+          )}
 
           <label className="field">
-            <span>Optional Note for the DJ</span>
+            <span>Optional Note for the DJ (Duet partner, key change…)</span>
             <input
               type="text"
-              placeholder="e.g. Key down 2 semitones, duet, birthday!"
+              placeholder="e.g. Duet with Tom, key down 1, birthday!"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               maxLength={200}

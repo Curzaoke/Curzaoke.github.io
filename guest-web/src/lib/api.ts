@@ -196,7 +196,7 @@ export async function requestKaraokeSnippet(
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    await new Promise((r) => window.setTimeout(r, 750));
+    await new Promise((r) => window.setTimeout(r, 350));
     const statusRes = await fetch(
       apiUrl(`/api/snippets/status/${encodeURIComponent(videoId)}`, gigId)
     );
@@ -227,6 +227,70 @@ export async function requestKaraokeSnippet(
  * Primary 24/7 YouTube Karaoke search directly via Cloudflare Worker,
  * with automatic fallback to the DJ's running laptop relay if ever needed.
  */
+export async function fetchLockedStageName(
+  gigId: string,
+  guestUid: string
+): Promise<string | null> {
+  const res = await fetch(apiUrl('/api/profile', gigId), {
+    headers: { 'X-Guest-Uid': guestUid },
+  });
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => ({}))) as { lockedName?: string | null };
+  return data.lockedName ?? null;
+}
+
+export async function lockStageName(
+  gigId: string,
+  guestUid: string,
+  singerName: string
+): Promise<string> {
+  const res = await fetch(apiUrl('/api/profile', gigId), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Guest-Uid': guestUid,
+    },
+    body: JSON.stringify({ singerName: singerName.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { lockedName?: string; error?: string };
+  if (!res.ok || !data.lockedName) {
+    throw new Error(data.error || 'Could not save stage name.');
+  }
+  return data.lockedName;
+}
+
+export async function fetchVapidPublicKey(gigId: string): Promise<string> {
+  const res = await fetch(apiUrl('/api/push/vapid-key', gigId));
+  if (!res.ok) return '';
+  const data = (await res.json().catch(() => ({}))) as { publicKey?: string };
+  return data.publicKey || '';
+}
+
+export async function subscribeWebPush(
+  gigId: string,
+  guestUid: string,
+  subscription: PushSubscriptionJSON
+): Promise<void> {
+  const res = await fetch(apiUrl('/api/push/subscribe', gigId), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Guest-Uid': guestUid,
+    },
+    body: JSON.stringify(subscription),
+  });
+  if (!res.ok) {
+    throw new Error('Could not register push alerts.');
+  }
+}
+
+export async function unsubscribeWebPush(gigId: string, guestUid: string): Promise<void> {
+  await fetch(apiUrl('/api/push/subscribe', gigId), {
+    method: 'DELETE',
+    headers: { 'X-Guest-Uid': guestUid },
+  }).catch(() => {});
+}
+
 export async function searchYouTubeKaraokeHybrid(
   gigId: string,
   guestUid: string,

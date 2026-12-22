@@ -16,6 +16,8 @@ import {
   BellRing,
   Dices,
   ArrowLeft,
+  Smartphone,
+  UserCheck,
 } from 'lucide-react';
 import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
@@ -25,10 +27,15 @@ import {
   fetchAdFreePreview,
   fetchCatalog,
   fetchGigStatus,
+  fetchLockedStageName,
   fetchMyRequests,
+  fetchVapidPublicKey,
   getGigIdFromUrl,
   getOrCreateGuestUid,
+  lockStageName,
   submitSongRequest,
+  subscribeWebPush,
+  unsubscribeWebPush,
   verifyGigPin,
 } from './lib/api';
 import { CurzaokeMark } from './components/CurzaokeMark';
@@ -41,6 +48,20 @@ type Tab = 'library' | 'new' | 'mine';
 function readPinFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   return params.get('pin')?.trim() ?? '';
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
 function playStageCallChime(): void {
@@ -140,6 +161,26 @@ export const App: React.FC = () => {
   const [savedSingerName, setSavedSingerName] = useState(
     () => localStorage.getItem('kd_singer_name') ?? ''
   );
+  const [lockedStageName, setLockedStageName] = useState<string | null>(null);
+  const [profileChecked, setProfileChecked] = useState(false);
+  const [stageNameDraft, setStageNameDraft] = useState(
+    () => localStorage.getItem('kd_singer_name') ?? ''
+  );
+  const [stageNameError, setStageNameError] = useState('');
+  const [lockingName, setLockingName] = useState(false);
+
+  // PWA Install & Background Web Push State
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const isIosSafariBrowser = useMemo(() => {
+    const ua = navigator.userAgent;
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true;
+    return isIos && !isStandalone;
+  }, []);
 
   const stopSongbookPreview = () => {
     if (audioRef.current) {
@@ -152,6 +193,55 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => () => stopSongbookPreview(), []);
+
+  // Register PWA Service Worker, handle Install Prompt & notification deep-link
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'mine') {
+      setTab('mine');
+    }
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('./sw.js')
+        .then(async (reg) => {
+          const existing = await reg.pushManager?.getSubscription().catch(() => null);
+          if (existing) setPushSubscribed(true);
+        })
+        .catch(() => {});
+
+      const onSwMessage = (event: MessageEvent) => {
+        if (event.data?.type === 'OPEN_MY_QUEUE') {
+          setTab('mine');
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => {
+        window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      };
+    }
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  // Load device's server-locked Stage Name for tonight's gig
+  useEffect(() => {
+    fetchLockedStageName(gigId, guestUid)
+      .then((locked) => {
+        if (locked) {
+          setLockedStageName(locked);
+          setSavedSingerName(locked);
+          localStorage.setItem('kd_singer_name', locked);
+        }
+      })
+      .finally(() => setProfileChecked(true));
+  }, [gigId, guestUid]);
 
   useEffect(() => {
     let active = true;
@@ -169,7 +259,7 @@ export const App: React.FC = () => {
         if (active) setCatalogLoading(false);
       }
     })();
-    return () => {
+return () => {
       active = false;
     };
   }, [gigId]);
@@ -273,21 +363,82 @@ export const App: React.FC = () => {
     setStageAlertsEnabled(true);
     localStorage.setItem('kd_stage_alerts', '1');
     playStageCallChime();
+
     if (typeof Notification !== 'undefined') {
       try {
         const perm = await Notification.requestPermission();
         setBrowserNotifPermission(perm);
+
+        if (perm === 'granted' && 'serviceWorker' in navigator && 'PushManager' in window) {
+          const reg = await navigator.serviceWorker.ready;
+          let sub = await reg.pushManager.getSubscription();
+          if (!sub) {
+            const vapidKey = await fetchVapidPublicKey(gigId);
+            if (vapidKey) {
+              sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(vapidKey).buffer as ArrayBuffer,
+              });
+            }
+          }
+          if (sub) {
+            await subscribeWebPush(gigId, guestUid, sub.toJSON());
+            setPushSubscribed(true);
+            showToast('Lock-screen push alerts ON! You can even lock your phone.');
+            return;
+          }
+        }
       } catch {
-        // ignore
+        // fall back cleanly to in-app stage alerts
       }
     }
-    showToast('Stage alerts enabled! We’ll alert you when it’s your turn to sing.');
+    showToast('Stage alerts enabled! Keep Curzaoke open or add to Home Screen.');
   };
 
   const handleDisableStageAlerts = () => {
     setStageAlertsEnabled(false);
+    setPushSubscribed(false);
     localStorage.setItem('kd_stage_alerts', '0');
+    unsubscribeWebPush(gigId, guestUid).catch(() => {});
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.pushManager?.getSubscription())
+        .then((sub) => sub?.unsubscribe())
+        .catch(() => {});
+    }
     showToast('Stage alerts muted.');
+  };
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setDeferredInstallPrompt(null);
+      showToast('Curzaoke installed! Open it from your Home Screen for lock-screen alerts.');
+    }
+  };
+
+  const handleLockStageNameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = stageNameDraft.trim();
+    if (name.length < 2) {
+      setStageNameError('Please enter your stage name (at least 2 letters).');
+      return;
+    }
+    setStageNameError('');
+    setLockingName(true);
+    try {
+      const confirmed = await lockStageName(gigId, guestUid, name);
+      setLockedStageName(confirmed);
+      setSavedSingerName(confirmed);
+      localStorage.setItem('kd_singer_name', confirmed);
+      showToast(`Welcome to Curzaoke, ${confirmed}!`);
+    } catch (err) {
+      setStageNameError(err instanceof Error ? err.message : 'Could not set stage name.');
+    } finally {
+      setLockingName(false);
+    }
   };
 
   useEffect(() => {
@@ -297,7 +448,7 @@ export const App: React.FC = () => {
         refreshLiveState();
       }
     }, 5000);
-    return () => window.clearInterval(timer);
+return () => window.clearInterval(timer);
   }, [refreshLiveState]);
 
   const handleToggleSongbookPreview = async (track: PublicTrack) => {
@@ -436,6 +587,11 @@ export const App: React.FC = () => {
       ...payload,
       pin: effectivePin,
     });
+    if (created.singerName) {
+      setLockedStageName(created.singerName);
+      setSavedSingerName(created.singerName);
+      localStorage.setItem('kd_singer_name', created.singerName);
+    }
     setMyRequests((prev) => [created, ...prev]);
     showToast(`Sent "${payload.songTitle}" to Curzaoke!`);
     setTab('mine');
@@ -475,7 +631,7 @@ export const App: React.FC = () => {
 
   // VIP Venue PIN Gate Screen
   if (pinRequired && !pinVerified) {
-    return (
+return (
       <div className="pin-gate-shell">
         <div className="pin-gate-card">
           <div className="stage-spotlight" aria-hidden="true" />
@@ -525,6 +681,67 @@ export const App: React.FC = () => {
     );
   }
 
+  // First-Visit Stage Name Lock Gate (Stops fake / multiple names to keep rotation fair!)
+  if (profileChecked && apiOnline && !lockedStageName) {
+    return (
+      <div className="pin-gate-shell">
+        <div className="pin-gate-card">
+          <div className="stage-spotlight" aria-hidden="true" />
+          <div className="pin-gate-inner">
+            <CurzaokeMark
+              size="lg"
+              subtitle={gig?.venueName ? gig.venueName : 'THE CURZAOKE COLLECTION'}
+            />
+
+            <div className="pin-gate-divider" />
+
+            <div className="pin-gate-prompt">
+              <UserCheck size={16} className="text-gold" />
+              <span>Set Your Stage Name</span>
+            </div>
+            <p className="muted-text" style={{ marginBottom: 16 }}>
+              Enter the name you want the DJ to call you up by tonight. It stays locked to your
+              phone so everyone gets a fair turn on the mic!
+            </p>
+
+            <form
+              onSubmit={handleLockStageNameSubmit}
+              className="stack-md"
+              style={{ width: '100%' }}
+            >
+              <input
+                type="text"
+                className="stage-name-input"
+                placeholder="e.g. Sarah, or Brad"
+                value={stageNameDraft}
+                onChange={(e) => setStageNameDraft(e.target.value)}
+                maxLength={40}
+                autoFocus
+                required
+              />
+              {stageNameError ? (
+                <div className="alert-banner alert-red">{stageNameError}</div>
+              ) : null}
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                disabled={lockingName || stageNameDraft.trim().length < 2}
+              >
+                {lockingName ? (
+                  <Loader2 size={16} className="spin" />
+                ) : (
+                  <>
+                    Enter Songbook <ArrowRight size={16} />
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <header className="hero-header hero-centered">
@@ -555,6 +772,12 @@ export const App: React.FC = () => {
               </span>
             )}
           </div>
+
+          {deferredInstallPrompt ? (
+            <button type="button" className="pwa-install-pill" onClick={handleInstallPwa}>
+              <Smartphone size={14} /> Add Curzaoke App to Home Screen for Lock-Screen Alerts
+            </button>
+          ) : null}
 
           {gig && (gig.nowSinging || (gig.queueCount ?? 0) > 0) ? (
             <div className="live-stage-ticker">
@@ -715,7 +938,7 @@ export const App: React.FC = () => {
                 <div className="category-grid">
                   {SONG_CATEGORIES.map((cat) => {
                     const count = categoryCounts[cat.id] ?? 0;
-                    return (
+return (
                       <button
                         key={cat.id}
                         type="button"
@@ -829,7 +1052,7 @@ export const App: React.FC = () => {
                   {filteredTracks.map((track) => {
                     const isPlaying = previewTrack?.id === track.id;
                     const isLoading = loadingPreviewId === track.id;
-                    return (
+return (
                       <div
                         key={track.id}
                         className={`track-row track-row-touch ${isPlaying ? 'track-row-playing' : ''}`}
@@ -930,9 +1153,13 @@ export const App: React.FC = () => {
             requests={myRequests}
             acceptingRequests={acceptingRequests}
             stageAlertsEnabled={stageAlertsEnabled}
+            pushSubscribed={pushSubscribed}
+            canInstallPwa={Boolean(deferredInstallPrompt)}
+            isIosSafariBrowser={isIosSafariBrowser}
             browserNotifPermission={browserNotifPermission}
             onEnableStageAlerts={handleEnableStageAlerts}
             onDisableStageAlerts={handleDisableStageAlerts}
+            onInstallPwa={handleInstallPwa}
             onCancel={handleCancelRequest}
             onReRequest={handleReRequest}
           />
@@ -1014,7 +1241,8 @@ export const App: React.FC = () => {
         customDraft={customDraft}
         pinRequired={pinRequired && !pinVerified}
         acceptingRequests={acceptingRequests}
-        initialSingerName={savedSingerName}
+        initialSingerName={lockedStageName || savedSingerName}
+        singerNameLocked={Boolean(lockedStageName)}
         initialPin={savedPin}
         onClose={() => {
           setSelectedTrack(null);

@@ -14,6 +14,7 @@ import {
   MonitorPlay,
   BellRing,
   UserX,
+  ShieldBan,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -23,6 +24,7 @@ interface QueuePageProps {
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
   onCallSinger: (req: ResolvedRequest) => Promise<void>;
   onMissedStage: (req: ResolvedRequest) => Promise<void>;
+  onBlockGuest: (req: ResolvedRequest) => Promise<void>;
   onDelete: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
@@ -37,6 +39,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onSetStatus,
   onCallSinger,
   onMissedStage,
+  onBlockGuest,
   onDelete,
   onOpenSourcing,
   onSyncVdjPlaylist,
@@ -45,6 +48,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onNotify,
 }) => {
   const [showHistory, setShowHistory] = useState(false);
+  const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
 
   const list = showHistory ? historyRequests : activeQueue;
 
@@ -251,16 +255,69 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                       >
                         <Check size={13} /> Done
                       </button>
+                      {confirmBlockId === req.id ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-xs"
+                          onClick={() => {
+                            onBlockGuest(req);
+                            setConfirmBlockId(null);
+                          }}
+                        >
+                          <ShieldBan size={13} /> Confirm Block
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn text-red"
+                          title="Block this singer's phone & IP for tonight"
+                          onClick={() => setConfirmBlockId(req.id)}
+                        >
+                          <ShieldBan size={15} />
+                        </button>
+                      )}
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className="icon-btn text-red"
-                      title="Remove from history"
-                      onClick={() => onDelete(req)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    <>
+                      {confirmBlockId === req.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-xs"
+                            onClick={() => {
+                              onBlockGuest(req);
+                              setConfirmBlockId(null);
+                            }}
+                          >
+                            <ShieldBan size={13} /> Block {req.singerName}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => setConfirmBlockId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs text-red"
+                          title="Block this singer's device & IP for tonight (even after their song finished)"
+                          onClick={() => setConfirmBlockId(req.id)}
+                        >
+                          <ShieldBan size={13} /> Block Device
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn text-red"
+                        title="Remove from history"
+                        onClick={() => onDelete(req)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

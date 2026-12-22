@@ -7,6 +7,10 @@ import {
   getPreviewCacheDir,
 } from './ytdlpManager';
 import { getDefaultVirtualDjDir } from './virtualDj';
+import {
+  fetchFastKaraokeAudioBuffer,
+  getLocalProxyKaraokeAudioUrl,
+} from './fastAudioPreview';
 
 export interface RunHookParams {
   commandTemplate: string;
@@ -110,8 +114,8 @@ export async function prunePreviewCache(maxFiles = 20, maxAgeMs = 2 * 60 * 60 * 
 
 /**
  * Extracts a direct, ultra-fast AUDIO-ONLY ad-free karaoke stream URL for instant
- * playback inside the DJ desktop app's native <audio> player (0 YouTube ads,
- * tiny bandwidth, starts at 0:30 for 20s).
+ * playback inside the DJ desktop app's native <audio> player (~0.4s via pure-JS
+ * Android InnerTube + local loopback proxy, zero yt-dlp cold start, zero ads!).
  */
 export async function getDirectKaraokeStreamUrl(
   youtubeUrl: string
@@ -120,6 +124,18 @@ export async function getDirectKaraokeStreamUrl(
   const cached = directAudioCache.get(cleanUrl);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
+  }
+
+  // Primary ultra-fast path (~0.4s!): Pure-JS Android InnerTube + local Electron loopback proxy
+  try {
+    const fast = await getLocalProxyKaraokeAudioUrl(cleanUrl);
+    directAudioCache.set(cleanUrl, {
+      value: fast,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    return fast;
+  } catch {
+    // Fall back to yt-dlp if YouTube ever rejects Android client for a specific video
   }
 
   const status = await checkYtDlpStatus();
@@ -185,11 +201,6 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
   buffer: Buffer;
   isTrimmed: boolean;
 }> {
-  const status = await checkYtDlpStatus();
-  if (!status.installed || !status.executablePath) {
-    throw new Error('yt-dlp is not installed on the DJ laptop yet.');
-  }
-
   const cacheDir = getPreviewCacheDir();
   await fs.mkdir(cacheDir, { recursive: true });
   const audioPath = path.join(cacheDir, `${videoId}.m4a`);
@@ -202,6 +213,32 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
     }
   } catch {
     // not cached yet
+  }
+
+  try {
+    const existingAudio = await fs.readFile(audioPath);
+    if (existingAudio.byteLength > 20_000) {
+      return { buffer: existingAudio, isTrimmed: false };
+    }
+  } catch {
+    // not cached yet
+  }
+
+  // Primary ultra-fast path (~0.6s!): Pure-JS Android InnerTube audio-only download (zero yt-dlp cold start!)
+  try {
+    const { buffer } = await fetchFastKaraokeAudioBuffer(videoId);
+    if (buffer.byteLength > 20_000 && buffer.byteLength < 10 * 1024 * 1024) {
+      await fs.writeFile(audioPath, buffer).catch(() => {});
+      prunePreviewCache().catch(() => {});
+      return { buffer, isTrimmed: false };
+    }
+  } catch {
+    // Fall back to yt-dlp below if needed
+  }
+
+  const status = await checkYtDlpStatus();
+  if (!status.installed || !status.executablePath) {
+    throw new Error('yt-dlp is not installed on the DJ laptop yet.');
   }
 
   let hasAudio = false;
