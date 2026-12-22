@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -30,15 +31,21 @@ import {
 } from './store';
 import { scanKaraokeFolders } from './scanner';
 import { searchYouTubeKaraoke } from './youtubeSearch';
-import { runConfigurableSourcingHook } from './sourcingHook';
+import {
+  getDirectKaraokeStreamUrl,
+  prepareKaraokeSnippetForGuest,
+  runConfigurableSourcingHook,
+} from './sourcingHook';
 import {
   blockGuestByRequest,
   completeCloudSearch,
   deleteCloudRequest,
   pollCloudBooth,
   publishCatalogToCloud,
+  reportSnippetError,
   updateCloudGig,
   updateCloudRequest,
+  uploadSnippetToCloud,
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
 import {
@@ -56,9 +63,16 @@ import { refreshVirtualDjSimulator, startVirtualDjSimulator } from './vdjSimulat
 
 let mainWindow: BrowserWindow | null = null;
 let tvOverlayWindow: BrowserWindow | null = null;
+let dockPillWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let syncInProgress = false;
+
+let vdjDockActive = false;
+let vdjDrawerOpen = false;
+let savedNormalBounds: Electron.Rectangle | null = null;
+let dockBadgeState = { pendingCount: 0, queueCount: 0 };
+const activeSnippetIds = new Set<string>();
 
 const DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAWElEQVR42mP8z8DwnwENMNJSwaiBUQNGDRg1YNSAUQNGDRg1YNSAUQPoawD7////GejJw4cP/9PTgP///zPQk0fLglEDRg0YNWDUgFEDRg0YNWDUgFED6GsAAJv5D9u57Y2eAAAAAElFTkSuQmCC';
@@ -67,6 +81,264 @@ function getAppIconPath(): string {
   const distIcon = path.join(__dirname, '..', 'dist', 'curzaoke-gold.jpg');
   const publicIcon = path.join(__dirname, '..', 'public', 'curzaoke-gold.jpg');
   return app.isPackaged ? distIcon : publicIcon;
+}
+
+function getSvgLogoPath(): string {
+  const distSvg = path.join(__dirname, '..', 'dist', 'Curzaoke.svg');
+  const publicSvg = path.join(__dirname, '..', 'public', 'Curzaoke.svg');
+  return app.isPackaged ? distSvg : publicSvg;
+}
+
+async function fulfillGuestSnippet(videoId: string): Promise<{ ok: boolean; error?: string }> {
+  const cleanId = videoId.trim();
+  if (!/^[a-zA-Z0-9_-]{6,15}$/.test(cleanId)) {
+    return { ok: false, error: 'Invalid video ID' };
+  }
+  if (activeSnippetIds.has(cleanId)) {
+    return { ok: true };
+  }
+  activeSnippetIds.add(cleanId);
+  try {
+    const { buffer, isTrimmed } = await prepareKaraokeSnippetForGuest(cleanId);
+    await uploadSnippetToCloud(cleanId, buffer, isTrimmed);
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Snippet preparation failed';
+    await reportSnippetError(cleanId, msg).catch(() => {});
+    return { ok: false, error: msg };
+  } finally {
+    activeSnippetIds.delete(cleanId);
+  }
+}
+
+async function renderDockPillHtml(): Promise<string> {
+  let svgDataUrl = '';
+  try {
+    const buf = await fs.readFile(getSvgLogoPath());
+    svgDataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`;
+  } catch {
+    try {
+      const jpg = await fs.readFile(getAppIconPath());
+      svgDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+    } catch {
+      // ignore
+    }
+  }
+
+  const pending = dockBadgeState.pendingCount;
+  const queue = dockBadgeState.queueCount;
+  const badgeText =
+    pending > 0 ? `${pending} NEW` : queue > 0 ? `${queue} QUEUE` : 'VDJ READY';
+  const badgeClass = pending > 0 ? 'badge badge-amber' : 'badge badge-gold';
+
+  return `<!doctype html>
+<html>
+<head><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 256px;
+    height: 58px;
+    background: transparent;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    user-select: none;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .pill {
+    width: 248px;
+    height: 48px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, rgba(11, 20, 48, 0.96), rgba(5, 8, 22, 0.98));
+    border: 1.8px solid ${pending > 0 ? '#f59e0b' : 'rgba(236, 201, 104, 0.8)'};
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 ${pending > 0 ? '18px rgba(245, 158, 11, 0.45)' : '14px rgba(59, 130, 246, 0.25)'};
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 10px;
+    -webkit-app-region: drag;
+  }
+  .crest {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    flex-shrink: 0;
+    filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.5));
+  }
+  .toggle-btn {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    text-align: left;
+    padding: 4px 2px;
+    -webkit-app-region: no-drag;
+  }
+  .brand {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #f8e59d;
+    white-space: nowrap;
+  }
+  .badge {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+  .badge-amber {
+    background: linear-gradient(135deg, #fbbf24, #d97706);
+    color: #050814;
+  }
+  .badge-gold {
+    background: rgba(236, 201, 104, 0.16);
+    border: 1px solid rgba(236, 201, 104, 0.35);
+    color: #f5dc86;
+  }
+  .action-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.07);
+    color: #e2e8f0;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+  }
+  .action-btn:hover {
+    background: rgba(236, 201, 104, 0.24);
+    border-color: rgba(236, 201, 104, 0.6);
+    color: #fff;
+  }
+</style></head>
+<body>
+  <div class="pill">
+    ${svgDataUrl ? `<img class="crest" src="${svgDataUrl}" />` : ''}
+    <button class="toggle-btn" title="Open/Hide Curzaoke VDJ Drawer (Ctrl+Shift+K)" onclick="window.location.href='curzaoke://toggle'">
+      <span class="brand">Curzaoke</span>
+      <span class="${badgeClass}">${badgeText}</span>
+    </button>
+    <button class="action-btn" title="Exit Dock Mode (Restore Full Window)" onclick="window.location.href='curzaoke://exit'">⤢</button>
+  </div>
+</body></html>`;
+}
+
+async function ensureDockPillWindow(): Promise<void> {
+  const primary = screen.getPrimaryDisplay();
+  const work = primary.workArea;
+  if (!dockPillWindow || dockPillWindow.isDestroyed()) {
+    dockPillWindow = new BrowserWindow({
+      width: 256,
+      height: 58,
+      x: work.x + work.width - 266,
+      y: work.y + 10,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      hasShadow: false,
+      webPreferences: { sandbox: true },
+    });
+    dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
+    dockPillWindow.webContents.on('will-navigate', (e, url) => {
+      if (url.startsWith('curzaoke://')) {
+        e.preventDefault();
+        if (url === 'curzaoke://toggle') {
+          applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
+        } else if (url === 'curzaoke://exit') {
+          applyVdjDockMode(false, false).catch(() => {});
+        }
+      }
+    });
+    dockPillWindow.on('closed', () => {
+      dockPillWindow = null;
+    });
+  }
+  const html = await renderDockPillHtml();
+  await dockPillWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  dockPillWindow.showInactive();
+}
+
+async function applyVdjDockMode(
+  active: boolean,
+  drawerOpen: boolean
+): Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }> {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  }
+  if (!mainWindow) return { vdjDockActive: false, vdjDrawerOpen: false };
+
+  const primary = screen.getPrimaryDisplay();
+  const work = primary.workArea;
+
+  if (active) {
+    if (!vdjDockActive) {
+      savedNormalBounds = mainWindow.getBounds();
+    }
+    vdjDockActive = true;
+    vdjDrawerOpen = drawerOpen;
+
+    mainWindow.setMinimumSize(390, 520);
+    mainWindow.setAlwaysOnTop(true, 'floating');
+    const drawerWidth = 432;
+    const drawerHeight = Math.max(540, work.height - 84);
+    mainWindow.setBounds({
+      x: work.x + work.width - drawerWidth - 8,
+      y: work.y + 74,
+      width: drawerWidth,
+      height: drawerHeight,
+    });
+
+    await ensureDockPillWindow();
+
+    if (drawerOpen) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      mainWindow.hide();
+    }
+  } else {
+    vdjDockActive = false;
+    vdjDrawerOpen = false;
+    if (dockPillWindow && !dockPillWindow.isDestroyed()) {
+      dockPillWindow.destroy();
+      dockPillWindow = null;
+    }
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setMinimumSize(1000, 680);
+    if (savedNormalBounds) {
+      mainWindow.setBounds(savedNormalBounds);
+    } else {
+      mainWindow.setBounds({
+        x: work.x + Math.max(0, Math.round((work.width - 1320) / 2)),
+        y: work.y + Math.max(0, Math.round((work.height - 840) / 2)),
+        width: Math.min(1320, work.width - 40),
+        height: Math.min(840, work.height - 40),
+      });
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+
+  mainWindow.webContents.send('dock:modeChanged', { vdjDockActive, vdjDrawerOpen });
+  return { vdjDockActive, vdjDrawerOpen };
 }
 
 function getAllWatchFolders(settings: DjSettings): string[] {
@@ -164,6 +436,16 @@ function createTray(): void {
 
   const contextMenu = Menu.buildFromTemplate([
     { label: 'Open Curzaoke Collection', click: () => showMainWindow() },
+    {
+      label: 'Toggle VirtualDJ Floating Dock (Ctrl+Shift+K)',
+      click: () => {
+        if (!vdjDockActive) {
+          applyVdjDockMode(true, true).catch(() => {});
+        } else {
+          applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
+        }
+      },
+    },
     {
       label: 'Scan & Sync Songbook Now',
       click: () => {
@@ -489,6 +771,38 @@ function registerIpcHandlers(): void {
     });
   });
 
+  // TubeChop 20s karaoke snippet fulfillment (called on live booth poll)
+  ipcMain.handle('snippets:fulfill', (_e, videoId: string) => fulfillGuestSnippet(videoId));
+
+  // Direct ad-free YouTube karaoke video stream URL for DJ Sourcing Drawer preview
+  ipcMain.handle('preview:getDirectKaraokeStream', (_e, youtubeUrl: string) =>
+    getDirectKaraokeStreamUrl(youtubeUrl)
+  );
+
+  // VirtualDJ Floating Docked Companion Mode
+  ipcMain.handle('dock:getState', () => ({ vdjDockActive, vdjDrawerOpen }));
+  ipcMain.handle('dock:enter', () => applyVdjDockMode(true, true));
+  ipcMain.handle('dock:toggleDrawer', () =>
+    vdjDockActive ? applyVdjDockMode(true, !vdjDrawerOpen) : applyVdjDockMode(true, true)
+  );
+  ipcMain.handle('dock:exit', () => applyVdjDockMode(false, false));
+  ipcMain.handle(
+    'dock:updateBadge',
+    async (_e, badge: { pendingCount: number; queueCount: number }) => {
+      const changed =
+        badge.pendingCount !== dockBadgeState.pendingCount ||
+        badge.queueCount !== dockBadgeState.queueCount;
+      dockBadgeState = {
+        pendingCount: Math.max(0, Number(badge.pendingCount) || 0),
+        queueCount: Math.max(0, Number(badge.queueCount) || 0),
+      };
+      if (changed && vdjDockActive && dockPillWindow && !dockPillWindow.isDestroyed()) {
+        const html = await renderDockPillHtml();
+        await dockPillWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      }
+    }
+  );
+
   // Ad-free 30s audio preview lookup (Deezer primary + iTunes fallback)
   ipcMain.handle('preview:lookup', async (_e, rawTitle: string) => {
     const clean = rawTitle
@@ -640,6 +954,15 @@ if (!gotLock) {
     createWindow();
     refreshFolderWatcher();
 
+    // Register global hotkey Ctrl+Shift+K to toggle VirtualDJ Floating Dock over VDJ!
+    globalShortcut.register('CommandOrControl+Shift+K', () => {
+      if (!vdjDockActive) {
+        applyVdjDockMode(true, true).catch(() => {});
+      } else {
+        applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
+      }
+    });
+
     // Auto-sync folders silently on launch if autoSyncFolders is enabled
     const settings = loadSettings();
     if (settings.autoSyncFolders && getAllWatchFolders(settings).length > 0) {
@@ -664,6 +987,9 @@ if (!gotLock) {
               })
             );
         }
+        for (const snip of poll.pendingSnippets ?? []) {
+          fulfillGuestSnippet(snip.videoId).catch(() => {});
+        }
       } catch {
         // ignore transient network drop
       }
@@ -674,9 +1000,21 @@ if (!gotLock) {
     });
   });
 
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+
   app.on('before-quit', () => {
     isQuitting = true;
     folderWatcher.stop();
+    if (dockPillWindow && !dockPillWindow.isDestroyed()) {
+      dockPillWindow.destroy();
+      dockPillWindow = null;
+    }
+    if (tvOverlayWindow && !tvOverlayWindow.isDestroyed()) {
+      tvOverlayWindow.destroy();
+      tvOverlayWindow = null;
+    }
   });
 
   app.on('window-all-closed', () => {

@@ -12,6 +12,7 @@ export interface BoothPollResponse {
   pin: string;
   requests: Array<SongRequestDoc & { id: string }>;
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
+  pendingSnippets: Array<{ videoId: string; createdAt: number }>;
 }
 
 function getCloudConfig(): { baseUrl: string; gigId: string; adminKey: string } {
@@ -131,5 +132,37 @@ export async function blockGuestByRequest(requestId: string): Promise<{ ok: bool
   return cloudRequest('/api/guests/block', {
     method: 'POST',
     body: JSON.stringify({ requestId }),
+  });
+}
+
+export async function uploadSnippetToCloud(
+  videoId: string,
+  buffer: Buffer,
+  isTrimmed: boolean
+): Promise<{ ok: boolean; bytes: number }> {
+  const { baseUrl, gigId, adminKey } = getCloudConfig();
+  const res = await net.fetch(
+    buildUrl(baseUrl, `/api/snippets/${encodeURIComponent(videoId)}`, gigId),
+    {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${adminKey}`,
+        'Content-Type': 'video/mp4',
+        'X-Clip-Trimmed': isTrimmed ? '1' : '0',
+      },
+      body: new Uint8Array(buffer),
+    }
+  );
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Snippet upload failed (${res.status}): ${txt.slice(0, 120)}`);
+  }
+  return (await res.json()) as { ok: boolean; bytes: number };
+}
+
+export async function reportSnippetError(videoId: string, error: string): Promise<void> {
+  await cloudRequest(`/api/snippets/${encodeURIComponent(videoId)}/error`, {
+    method: 'POST',
+    body: JSON.stringify({ error }),
   });
 }

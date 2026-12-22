@@ -11,6 +11,9 @@ import {
   DownloadCloud,
   Loader2,
   X,
+  PanelRight,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   extensionToFormat,
@@ -62,30 +65,41 @@ export const App: React.FC = () => {
   const [ytdlpProgress, setYtdlpProgress] = useState<{ percent: number; receivedMb: number; totalMb: number } | null>(null);
   const [dismissedSetupBanner, setDismissedSetupBanner] = useState(false);
   const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
+  const [vdjDockActive, setVdjDockActive] = useState(false);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
   const firstPollCompleted = useRef(false);
   const activeSearchIds = useRef<Set<string>>(new Set());
+  const activeSnippetIds = useRef<Set<string>>(new Set());
 
   const notify = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(''), 3800);
   };
 
-  // Load persisted settings, local library index, & yt-dlp status on boot
+  // Load persisted settings, local library index, yt-dlp status, & VDJ Dock state on boot
   useEffect(() => {
     (async () => {
-      const [loadedSettings, loadedIndex, dlp] = await Promise.all([
+      const [loadedSettings, loadedIndex, dlp, dockState] = await Promise.all([
         window.karaokeApi.getSettings(),
         window.karaokeApi.getLibraryIndex(),
         window.karaokeApi.getYtDlpStatus(),
+        window.karaokeApi.getVdjDockState(),
       ]);
       setSettings(loadedSettings);
       setTracks(loadedIndex.tracks);
       setScannedAt(loadedIndex.scannedAt);
       setYtdlpStatus(dlp);
+      setVdjDockActive(dockState.vdjDockActive);
     })();
-    return window.karaokeApi.onYtDlpProgress((prog) => setYtdlpProgress(prog));
+    const unsubProg = window.karaokeApi.onYtDlpProgress((prog) => setYtdlpProgress(prog));
+    const unsubDock = window.karaokeApi.onVdjDockModeChanged((s) =>
+      setVdjDockActive(s.vdjDockActive)
+    );
+    return () => {
+      unsubProg();
+      unsubDock();
+    };
   }, []);
 
   // Subscribe to background folder auto-sync updates
@@ -149,6 +163,18 @@ export const App: React.FC = () => {
             )
             .finally(() => {
               activeSearchIds.current.delete(item.id);
+            });
+        }
+
+        // Fulfill any pending Guest TubeChop 20s Karaoke Video Snippets in the background
+        for (const snip of data.pendingSnippets ?? []) {
+          if (activeSnippetIds.current.has(snip.videoId)) continue;
+          activeSnippetIds.current.add(snip.videoId);
+          window.karaokeApi
+            .fulfillSnippet(snip.videoId)
+            .catch(() => {})
+            .finally(() => {
+              activeSnippetIds.current.delete(snip.videoId);
             });
         }
       } catch (err) {
@@ -240,6 +266,16 @@ export const App: React.FC = () => {
       }));
     window.karaokeApi.syncVdjPlaylist(readyItems).catch(() => {});
   }, [activeQueue]);
+
+  // Keep the Floating VirtualDJ Dock Pill badge updated live
+  useEffect(() => {
+    window.karaokeApi
+      .updateVdjDockBadge({
+        pendingCount: pendingRequests.length,
+        queueCount: activeQueue.length,
+      })
+      .catch(() => {});
+  }, [pendingRequests.length, activeQueue.length]);
 
   const handleSyncVdjPlaylist = async () => {
     const readyItems = activeQueue
@@ -530,7 +566,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="desktop-shell">
+    <div className={`desktop-shell ${vdjDockActive ? 'vdj-dock-mode' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="sidebar-emblem-wrap">
@@ -541,6 +577,26 @@ export const App: React.FC = () => {
             <div className="brand-script-name">Curzaoke</div>
             <div className="brand-script-tag">everybody&apos;s a star</div>
           </div>
+          {vdjDockActive ? (
+            <div className="dock-header-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                title="Collapse into Floating Gold Pill (Ctrl+Shift+K)"
+                onClick={() => window.karaokeApi.toggleVdjDockDrawer()}
+              >
+                <Minimize2 size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Exit VirtualDJ Dock Mode (Full Window)"
+                onClick={() => window.karaokeApi.exitVdjDock()}
+              >
+                <Maximize2 size={14} />
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <nav className="sidebar-nav">
@@ -597,6 +653,21 @@ export const App: React.FC = () => {
         </nav>
 
         <div className="sidebar-footer">
+          <button
+            type="button"
+            className="vdj-dock-launch-btn"
+            onClick={() =>
+              vdjDockActive
+                ? window.karaokeApi.exitVdjDock()
+                : window.karaokeApi.enterVdjDock()
+            }
+            title="Float Curzaoke right over VirtualDJ (Global Hotkey: Ctrl+Shift+K)"
+          >
+            <PanelRight size={16} />
+            <span>{vdjDockActive ? 'Exit VDJ Dock' : 'Dock Over VirtualDJ'}</span>
+            <kbd className="hotkey-kbd">Ctrl+Shift+K</kbd>
+          </button>
+
           <div className="status-card">
             <div className="label-inline">
               <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />

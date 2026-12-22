@@ -8,10 +8,11 @@ import {
   Music2,
   Play,
   Square,
-  Volume2,
+  RotateCcw,
+  Film,
 } from 'lucide-react';
 import type { YouTubeSearchResult } from '@karaoke-desk/shared';
-import { fetchAdFreePreview, searchYouTubeKaraokeHybrid } from '../lib/api';
+import { requestKaraokeSnippet, searchYouTubeKaraokeHybrid } from '../lib/api';
 
 interface MissingRequestProps {
   gigId: string;
@@ -40,25 +41,38 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   const [searchError, setSearchError] = useState('');
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
 
-  // Ad-free native HTML5 audio preview state
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  // TubeChop-style 20s ad-free karaoke video snippet player state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
+  const [snippetUrl, setSnippetUrl] = useState<string | null>(null);
+  const [snippetIsTrimmed, setSnippetIsTrimmed] = useState(false);
+  const [snippetStartSec, setSnippetStartSec] = useState(0);
+  const [snippetElapsed, setSnippetElapsed] = useState(0);
+  const [snippetEnded, setSnippetEnded] = useState(false);
+  const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
-  const [previewProgress, setPreviewProgress] = useState(0);
   const [previewNotice, setPreviewNotice] = useState('');
+
+  const SNIPPET_SECONDS = 20;
 
   const [manualArtist, setManualArtist] = useState('');
   const [manualTitle, setManualTitle] = useState(initialQuery);
   const [manualUrl, setManualUrl] = useState('');
 
   const stopPreview = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
     }
     setPlayingVideoId(null);
+    setSnippetUrl(null);
+    setSnippetIsTrimmed(false);
+    setSnippetStartSec(0);
+    setSnippetElapsed(0);
+    setSnippetEnded(false);
+    setNeedsTapToPlay(false);
     setLoadingPreviewId(null);
-    setPreviewProgress(0);
   };
 
   useEffect(() => {
@@ -94,7 +108,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
     }
   };
 
-  const handleToggleAdFreePreview = async (item: YouTubeSearchResult) => {
+  const handleToggleKaraokeClip = async (item: YouTubeSearchResult) => {
     setPreviewNotice('');
     if (playingVideoId === item.videoId) {
       stopPreview();
@@ -104,38 +118,31 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
     stopPreview();
     setLoadingPreviewId(item.videoId);
     try {
-      const preview = await fetchAdFreePreview(gigId, item.title);
-      if (!preview.previewUrl) {
-        setPreviewNotice(
-          'No ad-free audio clip found for this exact title — tap the YouTube icon to view it directly.'
-        );
-        setLoadingPreviewId(null);
-        return;
-      }
-
-      const audio = new Audio(preview.previewUrl);
-      audioRef.current = audio;
-      audio.ontimeupdate = () => {
-        if (audio.duration > 0) {
-          setPreviewProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
-        }
-      };
-      audio.onended = () => {
-        setPlayingVideoId(null);
-        setPreviewProgress(0);
-      };
-      audio.onerror = () => {
-        setPlayingVideoId(null);
-        setLoadingPreviewId(null);
-      };
-
-      await audio.play();
+      const clip = await requestKaraokeSnippet(gigId, item.videoId);
+      setSnippetUrl(clip.streamUrl);
+      setSnippetIsTrimmed(clip.isTrimmed);
+      setSnippetStartSec(clip.isTrimmed ? 0 : 30);
+      setSnippetElapsed(0);
+      setSnippetEnded(false);
       setPlayingVideoId(item.videoId);
-    } catch {
-      setPreviewNotice('Could not play audio preview on this device.');
+    } catch (err) {
+      setPreviewNotice(
+        err instanceof Error
+          ? err.message
+          : 'Could not load 20s karaoke clip — tap the YouTube icon or tap Request!'
+      );
     } finally {
       setLoadingPreviewId(null);
     }
+  };
+
+  const handleReplayClip = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = snippetStartSec;
+    setSnippetElapsed(0);
+    setSnippetEnded(false);
+    v.play().catch(() => {});
   };
 
   const handleSelectYouTubeResult = (item: YouTubeSearchResult) => {
@@ -188,9 +195,9 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
         </div>
 
         <p className="muted-text">
-          Search for any song not yet in the collection. Tap <strong>Preview</strong> for an instant
-          30-second <strong>ad-free</strong> song preview, then tap <strong>Request</strong> to send
-          the exact karaoke link straight to the DJ!
+          Search for any karaoke track not yet in the collection. Tap <strong>20s Clip</strong> to
+          watch an <strong>ad-free 20-second snippet</strong> of the actual karaoke video, then tap{' '}
+          <strong>Request</strong> to send it straight to the DJ booth!
         </p>
 
         <form onSubmit={handleSearch} className="inline-search">
@@ -242,9 +249,9 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                       <button
                         type="button"
                         className={`btn btn-xs ${isPlaying ? 'btn-secondary' : 'btn-ghost'}`}
-                        onClick={() => handleToggleAdFreePreview(item)}
+                        onClick={() => handleToggleKaraokeClip(item)}
                         disabled={isLoadingPreview}
-                        title="Play 30-second ad-free audio preview"
+                        title="Watch 20-second ad-free karaoke video snippet"
                       >
                         {isLoadingPreview ? (
                           <Loader2 size={12} className="spin" />
@@ -253,14 +260,14 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                         ) : (
                           <Play size={12} />
                         )}
-                        {isPlaying ? 'Stop' : 'Preview'}
+                        {isLoadingPreview ? 'Clipping…' : isPlaying ? 'Stop' : '20s Clip'}
                       </button>
                       <a
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-xs btn-ghost"
-                        title="Open video on YouTube"
+                        title="Open full video on YouTube"
                         style={{ textDecoration: 'none' }}
                       >
                         <ExternalLink size={12} />
@@ -276,17 +283,91 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                     </div>
                   </div>
 
-                  {isPlaying ? (
-                    <div className="audio-preview-bar">
-                      <div className="audio-preview-meta">
-                        <Volume2 size={13} className="text-gold" />
-                        <span>Playing 30s ad-free preview…</span>
-                      </div>
-                      <div className="audio-progress-track">
-                        <div
-                          className="audio-progress-fill"
-                          style={{ width: `${previewProgress}%` }}
-                        />
+                  {isLoadingPreview ? (
+                    <div className="tubechop-loading">
+                      <Loader2 size={14} className="spin text-gold" />
+                      <span>Preparing ad-free 20s karaoke video snippet from the DJ booth… (~4s)</span>
+                    </div>
+                  ) : null}
+
+                  {isPlaying && snippetUrl ? (
+                    <div className="tubechop-box">
+                      <video
+                        ref={videoRef}
+                        src={snippetUrl}
+                        className="tubechop-video"
+                        playsInline
+                        autoPlay
+                        controls={false}
+                        onLoadedMetadata={(e) => {
+                          const v = e.currentTarget;
+                          const start = !snippetIsTrimmed && v.duration > 42 ? 30 : 0;
+                          setSnippetStartSec(start);
+                          v.currentTime = start;
+                          v.play()
+                            .then(() => setNeedsTapToPlay(false))
+                            .catch(() => setNeedsTapToPlay(true));
+                        }}
+                        onPlay={() => setNeedsTapToPlay(false)}
+                        onTimeUpdate={(e) => {
+                          const v = e.currentTarget;
+                          const elapsed = Math.max(0, v.currentTime - snippetStartSec);
+                          if (elapsed >= SNIPPET_SECONDS) {
+                            v.pause();
+                            setSnippetElapsed(SNIPPET_SECONDS);
+                            setSnippetEnded(true);
+                          } else {
+                            setSnippetElapsed(elapsed);
+                          }
+                        }}
+                        onEnded={() => {
+                          setSnippetElapsed(SNIPPET_SECONDS);
+                          setSnippetEnded(true);
+                        }}
+                      />
+                      <div className="tubechop-bar">
+                        <div className="tubechop-meta">
+                          <span className="label-inline">
+                            <Film size={13} className="text-gold" />
+                            Ad-Free Karaoke Clip • {Math.floor(snippetElapsed)}s / {SNIPPET_SECONDS}s
+                          </span>
+                          <div className="tubechop-actions">
+                            {needsTapToPlay ? (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-primary"
+                                onClick={handleReplayClip}
+                              >
+                                <Play size={12} /> Tap to Play
+                              </button>
+                            ) : null}
+                            {snippetEnded ? (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-secondary"
+                                onClick={handleReplayClip}
+                              >
+                                <RotateCcw size={12} /> Replay 20s
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              disabled={!acceptingRequests}
+                              onClick={() => handleSelectYouTubeResult(item)}
+                            >
+                              Request This
+                            </button>
+                          </div>
+                        </div>
+                        <div className="audio-progress-track">
+                          <div
+                            className="audio-progress-fill"
+                            style={{
+                              width: `${Math.min(100, (snippetElapsed / SNIPPET_SECONDS) * 100)}%`,
+                            }}
+                          />
+                        </div>
                       </div>
                     </div>
                   ) : null}

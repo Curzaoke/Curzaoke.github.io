@@ -65,6 +65,7 @@ export interface BoothPollResponse {
   pin: string;
   requests: Array<SongRequestDoc & { id: string }>;
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
+  pendingSnippets: Array<{ videoId: string; createdAt: number }>;
 }
 
 export interface KaraokeDesktopApi {
@@ -142,6 +143,18 @@ export interface KaraokeDesktopApi {
     cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
   ) => () => void;
   lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;
+  fulfillSnippet: (videoId: string) => Promise<{ ok: boolean; error?: string }>;
+  getDirectKaraokeStream: (
+    youtubeUrl: string
+  ) => Promise<{ streamUrl: string; title: string; durationSec: number }>;
+  getVdjDockState: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  enterVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  toggleVdjDockDrawer: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  exitVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  updateVdjDockBadge: (badge: { pendingCount: number; queueCount: number }) => Promise<void>;
+  onVdjDockModeChanged: (
+    cb: (state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }) => void
+  ) => () => void;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;

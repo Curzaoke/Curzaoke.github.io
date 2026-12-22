@@ -21,6 +21,24 @@ export function getManagedYtDlpPath(): string {
   return path.join(app.getPath('userData'), 'bin', 'yt-dlp.exe');
 }
 
+/**
+ * Writes a tiny node.cmd wrapper inside userData/bin/ that launches Electron's
+ * own built-in Node.js runtime (ELECTRON_RUN_AS_NODE=1) so yt-dlp's
+ * `--js-runtimes node:<shim>` works on ANY Windows PC with zero separate Node install!
+ */
+export async function ensureElectronNodeShim(): Promise<string> {
+  const binDir = path.join(app.getPath('userData'), 'bin');
+  await fsp.mkdir(binDir, { recursive: true });
+  const shimPath = path.join(binDir, 'node.cmd');
+  const script = `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${process.execPath}" %*\r\n`;
+  await fsp.writeFile(shimPath, script, 'ascii');
+  return shimPath;
+}
+
+export function getPreviewCacheDir(): string {
+  return path.join(app.getPath('userData'), 'preview-cache');
+}
+
 function runVersionCheck(exe: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(exe, args, { windowsHide: true, timeout: timeoutMs }, (err, stdout) => {

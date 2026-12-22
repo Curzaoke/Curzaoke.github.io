@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS: DjSettings = {
   libraryFolders: [],
   watchedRequestsDir: '',
   sourcingCommandTemplate:
-    'yt-dlp --compat-options no-certifi --extractor-args "youtube:player_client=android_vr" -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
+    'yt-dlp --compat-options no-certifi -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
   playNotificationSound: true,
   autoSyncFolders: true,
   minimizeToTray: true,
@@ -65,9 +65,18 @@ export function loadSettings(): DjSettings {
   try {
     const raw = fs.readFileSync(getSettingsPath(), 'utf8');
     const parsed = JSON.parse(raw) as Partial<DjSettings>;
+    const rawTemplate = parsed.sourcingCommandTemplate?.trim() || '';
+    const isLegacyBrokenTemplate =
+      !rawTemplate ||
+      rawTemplate.includes('android_vr') ||
+      rawTemplate.includes('bestvideo[ext=mp4]+bestaudio[ext=m4a]');
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      sourcingCommandTemplate: isLegacyBrokenTemplate
+        ? DEFAULT_SETTINGS.sourcingCommandTemplate
+        : rawTemplate,
       cloudAppUrl: parsed.cloudAppUrl?.trim() || DEFAULT_SETTINGS.cloudAppUrl,
       guestPublicUrl: parsed.guestPublicUrl?.trim() || DEFAULT_SETTINGS.guestPublicUrl,
       hasDjAdminKey: Boolean(loadDjAdminKey()),

@@ -12,6 +12,8 @@ import {
   Youtube,
   Play,
   Square,
+  RotateCcw,
+  Film,
 } from 'lucide-react';
 import type { YouTubeSearchResult } from '@karaoke-desk/shared';
 import type { ResolvedRequest } from '../types';
@@ -41,45 +43,65 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
   const [runningHook, setRunningHook] = useState(false);
   const [hookLogs, setHookLogs] = useState('');
   const [hookError, setHookError] = useState('');
-  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
-  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
+  const [previewStartSec, setPreviewStartSec] = useState(30);
+  const [previewElapsed, setPreviewElapsed] = useState(0);
+  const [previewEnded, setPreviewEnded] = useState(false);
+  const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const SNIPPET_SECONDS = 20;
 
   const stopPreview = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
     }
-    setPreviewVideoId(null);
-    setLoadingPreviewId(null);
+    setPreviewKey(null);
+    setPreviewStreamUrl(null);
+    setPreviewElapsed(0);
+    setPreviewEnded(false);
+    setLoadingPreviewKey(null);
   };
 
   useEffect(() => () => stopPreview(), [request?.id]);
 
-  const handleToggleAdFreePreview = async (item: YouTubeSearchResult) => {
-    if (previewVideoId === item.videoId) {
+  const handleToggleKaraokeSnippet = async (key: string, youtubeUrl: string) => {
+    if (previewKey === key) {
       stopPreview();
       return;
     }
     stopPreview();
-    setLoadingPreviewId(item.videoId);
+    setSearchError('');
+    setLoadingPreviewKey(key);
     try {
-      const res = await window.karaokeApi.lookupAdFreePreview(item.title);
-      if (!res.previewUrl) {
-        setSearchError('No ad-free audio preview found for that title—use the YouTube link icon to view directly.');
-        setLoadingPreviewId(null);
-        return;
-      }
-      const audio = new Audio(res.previewUrl);
-      audioRef.current = audio;
-      audio.onended = () => setPreviewVideoId(null);
-      await audio.play();
-      setPreviewVideoId(item.videoId);
-    } catch {
-      setSearchError('Could not play audio preview.');
+      const res = await window.karaokeApi.getDirectKaraokeStream(youtubeUrl);
+      const start = res.durationSec > 45 ? 30 : 0;
+      setPreviewStartSec(start);
+      setPreviewStreamUrl(res.streamUrl);
+      setPreviewKey(key);
+      setPreviewElapsed(0);
+      setPreviewEnded(false);
+    } catch (err) {
+      setSearchError(
+        err instanceof Error
+          ? err.message
+          : 'Could not load ad-free karaoke snippet — check yt-dlp in Settings.'
+      );
     } finally {
-      setLoadingPreviewId(null);
+      setLoadingPreviewKey(null);
     }
+  };
+
+  const handleReplaySnippet = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = previewStartSec;
+    setPreviewElapsed(0);
+    setPreviewEnded(false);
+    v.play().catch(() => {});
   };
 
   useEffect(() => {
@@ -234,9 +256,25 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                   <button
                     type="button"
                     className="btn btn-secondary btn-xs"
-                    onClick={() => window.karaokeApi.openExternal(request.youtubeUrl)}
+                    disabled={loadingPreviewKey === 'guest-url'}
+                    onClick={() => handleToggleKaraokeSnippet('guest-url', request.youtubeUrl)}
                   >
-                    <ExternalLink size={13} /> Preview
+                    {loadingPreviewKey === 'guest-url' ? (
+                      <Loader2 size={12} className="spin" />
+                    ) : previewKey === 'guest-url' ? (
+                      <Square size={12} />
+                    ) : (
+                      <Play size={12} />
+                    )}
+                    {previewKey === 'guest-url' ? 'Stop' : '20s Clip'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => window.karaokeApi.openExternal(request.youtubeUrl)}
+                    title="Open on YouTube"
+                  >
+                    <ExternalLink size={13} />
                   </button>
                   <button
                     type="button"
@@ -251,6 +289,69 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
               <div className="muted-xs" style={{ marginTop: 6 }}>
                 {request.youtubeTitle || request.youtubeUrl}
               </div>
+              {previewKey === 'guest-url' && previewStreamUrl ? (
+                <div className="tubechop-box" style={{ marginTop: 10 }}>
+                  <video
+                    ref={videoRef}
+                    src={previewStreamUrl}
+                    className="tubechop-video"
+                    playsInline
+                    autoPlay
+                    onLoadedMetadata={(e) => {
+                      const v = e.currentTarget;
+                      const start = v.duration > 45 ? previewStartSec : 0;
+                      setPreviewStartSec(start);
+                      v.currentTime = start;
+                      v.play().catch(() => {});
+                    }}
+                    onTimeUpdate={(e) => {
+                      const v = e.currentTarget;
+                      const elapsed = Math.max(0, v.currentTime - previewStartSec);
+                      if (elapsed >= SNIPPET_SECONDS) {
+                        v.pause();
+                        setPreviewElapsed(SNIPPET_SECONDS);
+                        setPreviewEnded(true);
+                      } else {
+                        setPreviewElapsed(elapsed);
+                      }
+                    }}
+                  />
+                  <div className="tubechop-bar">
+                    <div className="tubechop-meta">
+                      <span className="label-inline">
+                        <Film size={12} className="text-accent" />
+                        Ad-Free Karaoke Snippet • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
+                      </span>
+                      <div className="btn-row">
+                        {previewEnded ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={handleReplaySnippet}
+                          >
+                            <RotateCcw size={11} /> Replay 20s
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={stopPreview}
+                        >
+                          <Square size={11} /> Close
+                        </button>
+                      </div>
+                    </div>
+                    <div className="tubechop-track">
+                      <div
+                        className="tubechop-fill"
+                        style={{
+                          width: `${Math.min(100, (previewElapsed / SNIPPET_SECONDS) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -335,8 +436,8 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
             ) : null}
 
             {results.map((item) => {
-              const isPreviewing = previewVideoId === item.videoId;
-              const isLoadingPrev = loadingPreviewId === item.videoId;
+              const isPreviewing = previewKey === item.videoId;
+              const isLoadingPrev = loadingPreviewKey === item.videoId;
               return (
                 <div key={item.videoId} className="stack-md" style={{ gap: 6 }}>
                   <div className="yt-row">
@@ -352,10 +453,10 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                     <div className="yt-actions">
                       <button
                         type="button"
-                        className="btn btn-secondary btn-xs"
+                        className={`btn btn-xs ${isPreviewing ? 'btn-primary' : 'btn-secondary'}`}
                         disabled={isLoadingPrev}
-                        onClick={() => handleToggleAdFreePreview(item)}
-                        title="Play 30-second ad-free audio preview"
+                        onClick={() => handleToggleKaraokeSnippet(item.videoId, item.url)}
+                        title="Play 20-second ad-free karaoke video snippet"
                       >
                         {isLoadingPrev ? (
                           <Loader2 size={12} className="spin" />
@@ -364,6 +465,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                         ) : (
                           <Play size={12} />
                         )}
+                        {isPreviewing ? 'Stop' : '20s'}
                       </button>
                       <button
                         type="button"
@@ -384,6 +486,71 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {isPreviewing && previewStreamUrl ? (
+                    <div className="tubechop-box">
+                      <video
+                        ref={videoRef}
+                        src={previewStreamUrl}
+                        className="tubechop-video"
+                        playsInline
+                        autoPlay
+                        onLoadedMetadata={(e) => {
+                          const v = e.currentTarget;
+                          const start = v.duration > 45 ? previewStartSec : 0;
+                          setPreviewStartSec(start);
+                          v.currentTime = start;
+                          v.play().catch(() => {});
+                        }}
+                        onTimeUpdate={(e) => {
+                          const v = e.currentTarget;
+                          const elapsed = Math.max(0, v.currentTime - previewStartSec);
+                          if (elapsed >= SNIPPET_SECONDS) {
+                            v.pause();
+                            setPreviewElapsed(SNIPPET_SECONDS);
+                            setPreviewEnded(true);
+                          } else {
+                            setPreviewElapsed(elapsed);
+                          }
+                        }}
+                      />
+                      <div className="tubechop-bar">
+                        <div className="tubechop-meta">
+                          <span className="label-inline">
+                            <Film size={12} className="text-accent" />
+                            Ad-Free Karaoke Clip • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
+                          </span>
+                          <div className="btn-row">
+                            {previewEnded ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                onClick={handleReplaySnippet}
+                              >
+                                <RotateCcw size={11} /> Replay
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-xs"
+                              disabled={runningHook || !hasCommandTemplate}
+                              onClick={() => handleRunHook(item.url)}
+                            >
+                              <Terminal size={11} /> Download This
+                            </button>
+                          </div>
+                        </div>
+                        <div className="tubechop-track">
+                          <div
+                            className="tubechop-fill"
+                            style={{
+                              width: `${Math.min(100, (previewElapsed / SNIPPET_SECONDS) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               );
             })}

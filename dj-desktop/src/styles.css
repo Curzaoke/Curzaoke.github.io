@@ -1332,3 +1332,189 @@ body,
   font-size: 1.02rem;
   font-weight: 800;
 }
+
+/* TubeChop 20s Ad-Free Karaoke Video Snippet Player */
+.tubechop-box {
+  background: rgba(5, 9, 22, 0.96);
+  border: 1px solid rgba(236, 201, 104, 0.42);
+  border-radius: 13px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  animation: fadeIn 0.2s ease;
+}
+
+.tubechop-video {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  background: #000;
+}
+
+.tubechop-bar {
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: linear-gradient(180deg, rgba(14, 22, 48, 0.9), rgba(7, 11, 24, 0.96));
+}
+
+.tubechop-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #f5dc86;
+  flex-wrap: wrap;
+}
+
+.tubechop-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.tubechop-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #ecc968);
+  transition: width 0.2s linear;
+}
+
+/* VirtualDJ Floating Dock Launch Button & Companion Layout */
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vdj-dock-launch-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(236, 201, 104, 0.42);
+  background: linear-gradient(135deg, rgba(236, 201, 104, 0.16), rgba(37, 99, 235, 0.2));
+  color: #f8e59d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.vdj-dock-launch-btn:hover {
+  filter: brightness(1.12);
+  border-color: rgba(236, 201, 104, 0.75);
+  box-shadow: 0 0 18px rgba(212, 175, 55, 0.22);
+}
+
+.hotkey-kbd {
+  margin-left: auto;
+  font-family: Consolas, monospace;
+  font-size: 0.65rem;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5f5;
+}
+
+.dock-header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Compact Always-On-Top VirtualDJ Right-Edge Companion Mode */
+.desktop-shell.vdj-dock-mode {
+  grid-template-columns: 1fr;
+  grid-template-rows: auto 1fr;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar {
+  border-right: none;
+  border-bottom: 1px solid rgba(236, 201, 104, 0.25);
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar-brand {
+  padding: 0;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar-emblem-wrap {
+  width: 36px;
+  height: 30px;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar-emblem-svg {
+  width: 34px;
+  height: 28px;
+}
+
+.desktop-shell.vdj-dock-mode .brand-script-name {
+  font-size: 1.45rem;
+}
+
+.desktop-shell.vdj-dock-mode .brand-script-tag {
+  display: none;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar-nav {
+  flex-direction: row;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.desktop-shell.vdj-dock-mode .nav-item {
+  flex: 1;
+  justify-content: center;
+  padding: 7px 6px;
+  font-size: 0.74rem;
+  gap: 5px;
+}
+
+.desktop-shell.vdj-dock-mode .nav-item span:not(.nav-badge) {
+  display: none;
+}
+
+.desktop-shell.vdj-dock-mode .nav-badge {
+  margin-left: 0;
+  padding: 1px 6px;
+  font-size: 0.68rem;
+}
+
+.desktop-shell.vdj-dock-mode .sidebar-footer {
+  display: none;
+}
+
+.desktop-shell.vdj-dock-mode .workspace {
+  padding: 12px;
+}
+
+.desktop-shell.vdj-dock-mode .booth-kpi-ribbon {
+  display: none;
+}
+
+.desktop-shell.vdj-dock-mode .page-header h1 {
+  font-size: 1.18rem;
+}
+
+.desktop-shell.vdj-dock-mode .cards-grid,
+.desktop-shell.vdj-dock-mode .two-col {
+  grid-template-columns: 1fr;
+}
+
+.desktop-shell.vdj-dock-mode .queue-row {
+  padding: 11px 12px;
+  gap: 8px;
+}
+
+.desktop-shell.vdj-dock-mode .drawer {
+  width: 100vw;
+}

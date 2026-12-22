@@ -59,6 +59,16 @@ interface SearchRow {
   updated_at: number;
 }
 
+interface SnippetRow {
+  video_id: string;
+  gig_id: string;
+  status: string;
+  is_trimmed: number;
+  error: string;
+  created_at: number;
+  updated_at: number;
+}
+
 const VALID_STATUSES = new Set<RequestStatus>([
   'pending',
   'approved',
@@ -69,13 +79,17 @@ const VALID_STATUSES = new Set<RequestStatus>([
 
 const RELAY_TTL_MS = 90_000;
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024; // 20 MiB
+const MAX_SNIPPET_BYTES = 18 * 1024 * 1024; // 18 MiB KV video snippet cap
+const SNIPPET_TTL_SECONDS = 3600; // Auto-expire cached preview clips after 1 hour
+const VALID_VIDEO_ID_RX = /^[a-zA-Z0-9_-]{6,16}$/;
 const REQUEST_COOLDOWN_MS = 45_000; // 45s between requests per guest/IP
 const MAX_ACTIVE_REQUESTS_PER_GUEST = 3; // Max 3 pending/approved songs per guest
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Guest-Uid',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Guest-Uid, X-Clip-Trimmed, Range',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
 };
 
 function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -649,7 +663,7 @@ export default {
           .bind(now, gigId)
           .run();
 
-        const [gigRow, reqRows, searchRows] = await Promise.all([
+        const [gigRow, reqRows, searchRows, snippetRows] = await Promise.all([
           ensureGigRow(env.DB, gigId),
           env.DB.prepare(
             `SELECT * FROM requests WHERE gig_id = ? ORDER BY created_at ASC LIMIT 300`
@@ -661,6 +675,11 @@ export default {
           )
             .bind(gigId, now - 30_000)
             .all<SearchRow>(),
+          env.DB.prepare(
+            `SELECT * FROM snippet_requests WHERE gig_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at ASC LIMIT 5`
+          )
+            .bind(gigId, now - 45_000)
+            .all<SnippetRow>(),
         ]);
 
         return jsonResponse({
@@ -672,7 +691,180 @@ export default {
             query: s.query,
             createdAt: s.created_at,
           })),
+          pendingSnippets: (snippetRows.results ?? []).map((sn) => ({
+            videoId: sn.video_id,
+            createdAt: sn.created_at,
+          })),
         });
+      }
+
+      // 4b. TubeChop-Style Ad-Free Karaoke Video Snippet API (1-hour KV cache + HTTP 206 Range streaming)
+      if (path === '/api/snippets/request' && request.method === 'POST') {
+        const body = await readJsonBody<{ videoId?: string }>(request);
+        const videoId = (body.videoId ?? '').trim();
+        if (!VALID_VIDEO_ID_RX.test(videoId)) {
+          return jsonResponse({ error: 'Invalid videoId' }, 400);
+        }
+
+        // Fast path: already cached in Cloudflare KV!
+        const kvMeta = await env.CATALOG_KV.getWithMetadata<{ isTrimmed?: boolean }>(
+          `snippet:${videoId}`,
+          'arrayBuffer'
+        );
+        if (kvMeta.value) {
+          return jsonResponse({
+            videoId,
+            status: 'ready',
+            isTrimmed: Boolean(kvMeta.metadata?.isTrimmed),
+            streamUrl: `/api/snippets/${encodeURIComponent(videoId)}`,
+          });
+        }
+
+        const gig = await ensureGigRow(env.DB, gigId);
+        const relayFresh = gig.relay_online === 1 && Date.now() - gig.relay_last_seen <= RELAY_TTL_MS;
+        if (!relayFresh) {
+          return jsonResponse(
+            { error: 'DJ booth app is currently offline—tap the YouTube icon to view directly.' },
+            503
+          );
+        }
+
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO snippet_requests (video_id, gig_id, status, is_trimmed, error, created_at, updated_at)
+           VALUES (?, ?, 'pending', 0, '', ?, ?)
+           ON CONFLICT(video_id) DO UPDATE SET
+             gig_id = excluded.gig_id,
+             status = 'pending',
+             error = '',
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at`
+        )
+          .bind(videoId, gigId, now, now)
+          .run();
+
+        return jsonResponse({ videoId, status: 'pending' }, 202);
+      }
+
+      const snippetStatusMatch = path.match(/^\/api\/snippets\/status\/([a-zA-Z0-9_-]{6,16})$/);
+      if (snippetStatusMatch && request.method === 'GET') {
+        const videoId = snippetStatusMatch[1];
+        const row = await env.DB.prepare(
+          `SELECT * FROM snippet_requests WHERE video_id = ?`
+        )
+          .bind(videoId)
+          .first<SnippetRow>();
+
+        if (!row) {
+          return jsonResponse({ videoId, status: 'not_found' }, 404);
+        }
+        return jsonResponse({
+          videoId,
+          status: row.status,
+          isTrimmed: row.is_trimmed === 1,
+          error: row.error,
+          streamUrl: row.status === 'ready' ? `/api/snippets/${encodeURIComponent(videoId)}` : null,
+        });
+      }
+
+      const snippetErrorMatch = path.match(/^\/api\/snippets\/([a-zA-Z0-9_-]{6,16})\/error$/);
+      if (snippetErrorMatch && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const videoId = snippetErrorMatch[1];
+        const body = await readJsonBody<{ error?: string }>(request);
+        await env.DB.prepare(
+          `UPDATE snippet_requests SET status = 'error', error = ?, updated_at = ? WHERE video_id = ?`
+        )
+          .bind((body.error ?? 'Preview unavailable').slice(0, 200), Date.now(), videoId)
+          .run();
+        return jsonResponse({ ok: true });
+      }
+
+      const snippetMediaMatch = path.match(/^\/api\/snippets\/([a-zA-Z0-9_-]{6,16})$/);
+      if (snippetMediaMatch) {
+        const videoId = snippetMediaMatch[1];
+
+        if (request.method === 'PUT') {
+          if (!(await isDjAuthorized(request, env))) {
+            return jsonResponse({ error: 'Unauthorized' }, 401);
+          }
+          const contentLength = Number(request.headers.get('Content-Length') ?? '0');
+          if (contentLength > MAX_SNIPPET_BYTES) {
+            return jsonResponse({ error: 'Snippet exceeds 18 MB cap' }, 413);
+          }
+          const buf = await request.arrayBuffer();
+          if (buf.byteLength === 0 || buf.byteLength > MAX_SNIPPET_BYTES) {
+            return jsonResponse({ error: 'Invalid snippet size' }, 400);
+          }
+          const isTrimmed = request.headers.get('X-Clip-Trimmed') === '1';
+          await env.CATALOG_KV.put(`snippet:${videoId}`, buf, {
+            expirationTtl: SNIPPET_TTL_SECONDS,
+            metadata: { isTrimmed },
+          });
+
+          const now = Date.now();
+          await env.DB.prepare(
+            `INSERT INTO snippet_requests (video_id, gig_id, status, is_trimmed, error, created_at, updated_at)
+             VALUES (?, ?, 'ready', ?, '', ?, ?)
+             ON CONFLICT(video_id) DO UPDATE SET
+               status = 'ready',
+               is_trimmed = excluded.is_trimmed,
+               error = '',
+               updated_at = excluded.updated_at`
+          )
+            .bind(videoId, gigId, isTrimmed ? 1 : 0, now, now)
+            .run();
+
+          return jsonResponse({ ok: true, bytes: buf.byteLength, isTrimmed });
+        }
+
+        if (request.method === 'GET') {
+          const data = await env.CATALOG_KV.get(`snippet:${videoId}`, 'arrayBuffer');
+          if (!data) {
+            return jsonResponse({ error: 'Snippet expired or not ready' }, 404);
+          }
+          const total = data.byteLength;
+          const rangeHeader = request.headers.get('Range');
+
+          if (rangeHeader) {
+            const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
+            if (match) {
+              const start = match[1] ? Number(match[1]) : 0;
+              const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+              if (start >= total || start > end) {
+                return new Response(null, {
+                  status: 416,
+                  headers: { 'Content-Range': `bytes */${total}`, ...CORS_HEADERS },
+                });
+              }
+              const chunk = data.slice(start, end + 1);
+              return new Response(chunk, {
+                status: 206,
+                headers: {
+                  'Content-Type': 'video/mp4',
+                  'Content-Range': `bytes ${start}-${end}/${total}`,
+                  'Content-Length': String(chunk.byteLength),
+                  'Accept-Ranges': 'bytes',
+                  'Cache-Control': 'public, max-age=1800',
+                  ...CORS_HEADERS,
+                },
+              });
+            }
+          }
+
+          return new Response(data, {
+            status: 200,
+            headers: {
+              'Content-Type': 'video/mp4',
+              'Content-Length': String(total),
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': 'public, max-age=1800',
+              ...CORS_HEADERS,
+            },
+          });
+        }
       }
 
       // 5. DJ Block Troll Device/IP (1-click ban from Inbox)

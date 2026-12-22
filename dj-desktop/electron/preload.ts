@@ -93,6 +93,18 @@ export interface KaraokeDesktopApi {
     cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
   ) => () => void;
   lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;
+  fulfillSnippet: (videoId: string) => Promise<{ ok: boolean; error?: string }>;
+  getDirectKaraokeStream: (
+    youtubeUrl: string
+  ) => Promise<{ streamUrl: string; title: string; durationSec: number }>;
+  getVdjDockState: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  enterVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  toggleVdjDockDrawer: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  exitVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
+  updateVdjDockBadge: (badge: { pendingCount: number; queueCount: number }) => Promise<void>;
+  onVdjDockModeChanged: (
+    cb: (state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }) => void
+  ) => () => void;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;
@@ -159,6 +171,22 @@ const api: KaraokeDesktopApi = {
     return () => ipcRenderer.removeListener('ytdlp:progress', listener);
   },
   lookupAdFreePreview: (rawTitle) => ipcRenderer.invoke('preview:lookup', rawTitle),
+  fulfillSnippet: (videoId) => ipcRenderer.invoke('snippets:fulfill', videoId),
+  getDirectKaraokeStream: (youtubeUrl) =>
+    ipcRenderer.invoke('preview:getDirectKaraokeStream', youtubeUrl),
+  getVdjDockState: () => ipcRenderer.invoke('dock:getState'),
+  enterVdjDock: () => ipcRenderer.invoke('dock:enter'),
+  toggleVdjDockDrawer: () => ipcRenderer.invoke('dock:toggleDrawer'),
+  exitVdjDock: () => ipcRenderer.invoke('dock:exit'),
+  updateVdjDockBadge: (badge) => ipcRenderer.invoke('dock:updateBadge', badge),
+  onVdjDockModeChanged: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }
+    ) => cb(state);
+    ipcRenderer.on('dock:modeChanged', listener);
+    return () => ipcRenderer.removeListener('dock:modeChanged', listener);
+  },
   toggleTvOverlay: (payload) => ipcRenderer.invoke('tvOverlay:toggle', payload),
   revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),

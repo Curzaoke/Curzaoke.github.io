@@ -152,6 +152,77 @@ export async function fetchAdFreePreview(
   return (await res.json()) as AudioPreviewResult;
 }
 
+export interface KaraokeSnippetResult {
+  streamUrl: string;
+  isTrimmed: boolean;
+}
+
+function resolveApiUrl(pathOrUrl: string): string {
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  return `${API_BASE}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+}
+
+/**
+ * TubeChop-style 20-second Ad-Free Karaoke Video Snippet!
+ * 1. Requests the videoId snippet from the Cloudflare Worker.
+ * 2. If already cached in Cloudflare KV, returns instantaneously (0ms wait).
+ * 3. Otherwise the DJ's laptop prepares & uploads the clean MP4 clip in ~3–6s.
+ */
+export async function requestKaraokeSnippet(
+  gigId: string,
+  videoId: string,
+  timeoutMs = 35_000
+): Promise<KaraokeSnippetResult> {
+  const reqRes = await fetch(apiUrl('/api/snippets/request', gigId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId }),
+  });
+  const reqData = (await reqRes.json().catch(() => ({}))) as {
+    status?: string;
+    streamUrl?: string;
+    isTrimmed?: boolean;
+    error?: string;
+  };
+  if (!reqRes.ok) {
+    throw new Error(reqData.error || 'Could not request karaoke video clip.');
+  }
+  if (reqData.status === 'ready' && reqData.streamUrl) {
+    return {
+      streamUrl: resolveApiUrl(reqData.streamUrl),
+      isTrimmed: Boolean(reqData.isTrimmed),
+    };
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => window.setTimeout(r, 750));
+    const statusRes = await fetch(
+      apiUrl(`/api/snippets/status/${encodeURIComponent(videoId)}`, gigId)
+    );
+    if (!statusRes.ok) continue;
+    const statusData = (await statusRes.json().catch(() => ({}))) as {
+      status?: string;
+      streamUrl?: string;
+      isTrimmed?: boolean;
+      error?: string;
+    };
+    if (statusData.status === 'ready' && statusData.streamUrl) {
+      return {
+        streamUrl: resolveApiUrl(statusData.streamUrl),
+        isTrimmed: Boolean(statusData.isTrimmed),
+      };
+    }
+    if (statusData.status === 'error') {
+      throw new Error(statusData.error || 'Could not prepare karaoke video clip.');
+    }
+  }
+
+  throw new Error(
+    'DJ booth laptop is currently offline or busy — tap the YouTube icon or tap Request to send it straight to the DJ!'
+  );
+}
+
 /**
  * Primary 24/7 YouTube Karaoke search directly via Cloudflare Worker,
  * with automatic fallback to the DJ's running laptop relay if ever needed.
