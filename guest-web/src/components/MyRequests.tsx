@@ -161,14 +161,22 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
       {requests.map((req) => {
         const isMissedStage =
           req.status === 'declined' && Boolean(req.djNote?.startsWith('MISSED_STAGE::'));
+        const isExplicitUpNext =
+          req.status === 'approved' && Boolean(req.djNote?.startsWith('UP_NEXT::'));
         const meta = isMissedStage
           ? {
               label: 'Missed Your Turn on Stage',
               className: 'pill-amber',
               icon: <Clock size={13} />,
             }
-          : (STATUS_META[req.status] ?? STATUS_META.pending);
-        const cleanDjNote = req.djNote?.replace(/^MISSED_STAGE::/, '') ?? '';
+          : isExplicitUpNext
+            ? {
+                label: 'Up Next — Get Ready!',
+                className: 'pill-amber',
+                icon: <BellRing size={13} />,
+              }
+            : (STATUS_META[req.status] ?? STATUS_META.pending);
+        const cleanDjNote = req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT)::/, '') ?? '';
         const pos = req.queuePosition;
         return (
           <div
@@ -182,8 +190,8 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
                   {meta.label}
                 </span>
                 {req.status === 'approved' && typeof pos === 'number' && pos >= 1 ? (
-                  <span className={`queue-pos-chip ${pos === 1 ? 'up-next' : ''}`}>
-                    {pos === 1 ? '⚡ #1 UP NEXT — GET READY!' : `Queue #${pos}`}
+                  <span className={`queue-pos-chip ${isExplicitUpNext ? 'up-next' : ''}`}>
+                    {isExplicitUpNext ? '⚡ UP NEXT — HEAD NEAR STAGE!' : `In Queue (#${pos})`}
                   </span>
                 ) : null}
               </div>

@@ -65,8 +65,12 @@ async function tryEdgeDirectKaraokeAudio(videoId: string): Promise<ArrayBuffer |
       (data.streamingData?.formats ?? []).find((f) => f.itag === 18 && f.url);
     if (!picked?.url) return null;
 
+    // Crucial: YouTube Android itag 139 requires an explicit HTTP Range header (otherwise returns 403!)
     const audioRes = await fetch(picked.url, {
-      headers: { 'User-Agent': EDGE_ANDROID_UA },
+      headers: {
+        'User-Agent': EDGE_ANDROID_UA,
+        Range: 'bytes=0-360447',
+      },
     });
     if (!audioRes.ok) return null;
     const ab = await audioRes.arrayBuffer();
@@ -77,15 +81,24 @@ async function tryEdgeDirectKaraokeAudio(videoId: string): Promise<ArrayBuffer |
   }
 }
 
+interface PushDispatchSummary {
+  subscriptions: number;
+  sent: number;
+  failed: number;
+  lastStatus: number;
+}
+
 async function notifyGuestWebPush(
   env: WorkerEnv,
   gigId: string,
   guestUid: string,
   payload: WebPushPayload
-): Promise<void> {
+): Promise<PushDispatchSummary> {
   const pubKey = env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
   const privJwk = env.VAPID_PRIVATE_JWK || '';
-  if (!pubKey || !privJwk || !guestUid) return;
+  if (!pubKey || !privJwk || !guestUid) {
+    return { subscriptions: 0, sent: 0, failed: 0, lastStatus: 0 };
+  }
 
   try {
     const subs = await env.DB.prepare(
@@ -94,14 +107,26 @@ async function notifyGuestWebPush(
       .bind(gigId, guestUid)
       .all<{ id: string; endpoint: string; p256dh: string; auth: string }>();
 
-    for (const sub of subs.results ?? []) {
+    const rows = subs.results ?? [];
+    let sent = 0;
+    let failed = 0;
+    let lastStatus = 0;
+
+    for (const sub of rows) {
       const res = await sendWebPushNotification(sub, payload, pubKey, privJwk);
-      if (res.gone) {
-        await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
+      lastStatus = res.status;
+      if (res.ok) {
+        sent += 1;
+      } else {
+        failed += 1;
+        if (res.gone) {
+          await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
+        }
       }
     }
+    return { subscriptions: rows.length, sent, failed, lastStatus };
   } catch {
-    // ignore background push failure
+    return { subscriptions: 0, sent: 0, failed: 1, lastStatus: 0 };
   }
 }
 
@@ -453,7 +478,7 @@ async function searchYouTubeDirectly(rawQuery: string, limit = 8): Promise<YouTu
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, _ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -1056,6 +1081,22 @@ export default {
         }
       }
 
+      if (path === '/api/push/test' && request.method === 'POST') {
+        const guestUid = (
+          request.headers.get('X-Guest-Uid') ??
+          url.searchParams.get('guestUid') ??
+          ''
+        ).trim();
+        if (!guestUid) return jsonResponse({ error: 'Missing guestUid' }, 400);
+        const pushResult = await notifyGuestWebPush(env, gigId, guestUid, {
+          title: '🎤 Curzaoke Alerts Connected!',
+          body: "We'll buzz your lock screen right here when it's your turn to sing!",
+          tag: 'curzaoke-test',
+          url: './?tab=mine',
+        });
+        return jsonResponse({ ok: pushResult.sent > 0, pushResult });
+      }
+
       // 4d. Locked Stage Name Profile Per Device (Stops fake / multiple names for fair rotation!)
       if (path === '/api/profile') {
         const guestUid = (
@@ -1523,57 +1564,41 @@ export default {
             .bind(requestId, gigId)
             .first<RequestRow>();
 
-          // Fire real background Web Push notifications (even when guest's phone screen is locked!)
+          // Fire real background Web Push ONLY on explicit DJ Stage Call / Up Next / Missed Stage!
+          // Plain "Approve" into the queue NEVER falsely claims "You're Up!"
+          let pushResult: PushDispatchSummary | null = null;
           if (updated) {
             if (status === 'playing' && (existing.status !== 'playing' || djNote !== existing.dj_note)) {
-              ctx.waitUntil(
-                notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                  title: `🎤 IT'S YOUR TURN, ${updated.singer_name.toUpperCase()}!`,
-                  body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Head up to the Curzaoke stage now!`,
-                  tag: `stage-now-${updated.id}`,
-                  url: './?tab=mine',
-                })
-              );
+              pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
+                title: `🎤 IT'S YOUR TURN, ${updated.singer_name.toUpperCase()}!`,
+                body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Head up to the Curzaoke stage now!`,
+                tag: `stage-now-${updated.id}-${Date.now()}`,
+                url: './?tab=mine',
+              });
+            } else if (
+              djNote.startsWith('UP_NEXT::') &&
+              djNote !== existing.dj_note
+            ) {
+              pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
+                title: `⚡ GET READY, ${updated.singer_name.toUpperCase()} — YOU'RE UP NEXT!`,
+                body: `"${updated.song_title}" is coming up right next — head near the stage!`,
+                tag: `stage-next-${updated.id}-${Date.now()}`,
+                url: './?tab=mine',
+              });
             } else if (
               djNote.startsWith('MISSED_STAGE::') &&
               !existing.dj_note.startsWith('MISSED_STAGE::')
             ) {
-              ctx.waitUntil(
-                notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                  title: `⏰ Missed Your Turn on Stage!`,
-                  body: `Still want to sing "${updated.song_title}"? Tap here to re-request it!`,
-                  tag: `stage-missed-${updated.id}`,
-                  url: './?tab=mine',
-                })
-              );
-            }
-
-            // When current song ends/declines or a song starts playing, notify the #1 Up Next singer!
-            if (
-              (status === 'done' || status === 'declined' || status === 'playing') &&
-              status !== existing.status
-            ) {
-              ctx.waitUntil(
-                (async () => {
-                  const nextUp = await env.DB.prepare(
-                    `SELECT * FROM requests WHERE gig_id = ? AND status = 'approved' ORDER BY created_at ASC LIMIT 1`
-                  )
-                    .bind(gigId)
-                    .first<RequestRow>();
-                  if (nextUp && nextUp.id !== updated.id) {
-                    await notifyGuestWebPush(env, gigId, nextUp.guest_uid, {
-                      title: `⚡ GET READY, ${nextUp.singer_name.toUpperCase()} — YOU'RE UP NEXT!`,
-                      body: `"${nextUp.song_title}" is next on the Curzaoke stage!`,
-                      tag: `stage-next-${nextUp.id}`,
-                      url: './?tab=mine',
-                    });
-                  }
-                })()
-              );
+              pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
+                title: `⏰ Missed Your Turn on Stage!`,
+                body: `Still want to sing "${updated.song_title}"? Tap here to re-request it!`,
+                tag: `stage-missed-${updated.id}`,
+                url: './?tab=mine',
+              });
             }
           }
 
-          return jsonResponse({ request: updated ? toRequestDoc(updated) : null });
+          return jsonResponse({ request: updated ? toRequestDoc(updated) : null, pushResult });
         }
 
         if (request.method === 'DELETE') {

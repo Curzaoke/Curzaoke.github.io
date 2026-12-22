@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   GripVertical,
-  Play,
   Check,
   FolderOpen,
   Copy,
@@ -13,6 +12,7 @@ import {
   RefreshCw,
   MonitorPlay,
   BellRing,
+  Zap,
   UserX,
   ShieldBan,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ interface QueuePageProps {
   activeQueue: ResolvedRequest[];
   historyRequests: ResolvedRequest[];
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
+  onNotifyUpNext: (req: ResolvedRequest) => Promise<void>;
   onCallSinger: (req: ResolvedRequest) => Promise<void>;
   onMissedStage: (req: ResolvedRequest) => Promise<void>;
   onBlockGuest: (req: ResolvedRequest) => Promise<void>;
@@ -37,6 +38,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   activeQueue,
   historyRequests,
   onSetStatus,
+  onNotifyUpNext,
   onCallSinger,
   onMissedStage,
   onBlockGuest,
@@ -151,7 +153,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                   </div>
                   {req.djNote ? (
                     <div className="muted-xs" style={{ marginTop: 4 }}>
-                      DJ Note: {req.djNote.replace(/^MISSED_STAGE::/, '')}
+                      DJ Note: {req.djNote.replace(/^(MISSED_STAGE|UP_NEXT)::/, '')}
                     </div>
                   ) : null}
                 </div>
@@ -223,23 +225,24 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 
                   {!showHistory ? (
                     <>
-                      <button
-                        type="button"
-                        className="btn btn-amber btn-xs"
-                        onClick={() => onCallSinger(req)}
-                        title="Alert singer's phone right now that it's their turn on stage!"
-                      >
-                        <BellRing size={13} /> {isPlaying ? 'Buzz Again' : 'Call to Stage'}
-                      </button>
                       {!isPlaying ? (
                         <button
                           type="button"
                           className="btn btn-secondary btn-xs"
-                          onClick={() => onSetStatus(req, 'playing')}
+                          onClick={() => onNotifyUpNext(req)}
+                          title="Send a Heads-Up push notification: You're Up Next!"
                         >
-                          <Play size={13} /> Now Singing
+                          <Zap size={13} /> Up Next Alert
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-amber btn-xs"
+                        onClick={() => onCallSinger(req)}
+                        title="Send a Stage Call push notification: It's Your Turn to Sing!"
+                      >
+                        <BellRing size={13} /> {isPlaying ? 'Buzz Again' : 'Call to Stage'}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-secondary btn-xs"

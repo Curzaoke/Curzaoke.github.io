@@ -97,6 +97,13 @@ export async function updateCloudGig(updates: {
   });
 }
 
+export interface PushDispatchResult {
+  subscriptions: number;
+  sent: number;
+  failed: number;
+  lastStatus: number;
+}
+
 export async function updateCloudRequest(
   requestId: string,
   updates: Partial<
@@ -105,7 +112,7 @@ export async function updateCloudRequest(
       'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'
     >
   >
-): Promise<{ request: SongRequestDoc & { id: string } }> {
+): Promise<{ request: SongRequestDoc & { id: string }; pushResult?: PushDispatchResult | null }> {
   return cloudRequest(`/api/requests/${encodeURIComponent(requestId)}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),

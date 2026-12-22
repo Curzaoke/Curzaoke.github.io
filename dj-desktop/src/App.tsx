@@ -524,10 +524,12 @@ export const App: React.FC = () => {
       if (res.request) {
         setRemoteRequests((prev) => prev.map((r) => (r.id === req.id ? res.request : r)));
       }
+      return res.pushResult ?? null;
     } else {
       setLocalTestRequests((prev) =>
         prev.map((r) => (r.id === req.id ? { ...r, ...updates, updatedAt: Date.now() } : r))
       );
+      return null;
     }
   };
 
@@ -648,15 +650,37 @@ export const App: React.FC = () => {
     setCurrentPin(res.pin);
   };
 
+  const handleNotifyUpNext = async (req: ResolvedRequest) => {
+    const pushRes = await mutateRequest(req, {
+      djNote: `UP_NEXT::Heads up (${new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}) — You're up next! Head near the stage.`,
+    });
+    if (pushRes && pushRes.sent > 0) {
+      notify(`⚡ Lock-screen "Up Next" push delivered to ${req.singerName}'s phone!`);
+    } else {
+      notify(
+        `⚡ Sent "Up Next" alert to ${req.singerName}'s screen (they haven't tapped Notify Me for lock-screen push yet).`
+      );
+    }
+  };
+
   const handleCallSinger = async (req: ResolvedRequest) => {
-    await mutateRequest(req, {
+    const pushRes = await mutateRequest(req, {
       status: 'playing',
       djNote: `🎤 STAGE CALL (${new Date().toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
       })}) — It's your turn! Head up to the mic!`,
     });
-    notify(`Sent live Stage Call alert to ${req.singerName}'s phone!`);
+    if (pushRes && pushRes.sent > 0) {
+      notify(`🎤 Lock-screen Stage Call delivered to ${req.singerName}'s phone!`);
+    } else {
+      notify(
+        `🎤 Stage Call sent to ${req.singerName}'s screen (lock-screen push activates once they tap "Notify Me").`
+      );
+    }
   };
 
   const handleMissedStage = async (req: ResolvedRequest) => {
@@ -1043,7 +1067,8 @@ export const App: React.FC = () => {
             <QueuePage
               activeQueue={activeQueue}
               historyRequests={historyRequests}
-              onSetStatus={(req, status) => mutateRequest(req, { status })}
+              onSetStatus={(req, status) => mutateRequest(req, { status }).then(() => {})}
+              onNotifyUpNext={handleNotifyUpNext}
               onCallSinger={handleCallSinger}
               onMissedStage={handleMissedStage}
               onBlockGuest={handleBlockGuest}

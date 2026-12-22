@@ -100,7 +100,10 @@ export interface KaraokeDesktopApi {
         'status' | 'djNote' | 'youtubeUrl' | 'youtubeTitle' | 'inLibrary' | 'trackId'
       >
     >
-  ) => Promise<{ request: SongRequestDoc & { id: string } }>;
+  ) => Promise<{
+    request: SongRequestDoc & { id: string };
+    pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
+  }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
   blockGuestByRequest: (requestId: string) => Promise<{ ok: boolean }>;
   completeCloudSearch: (

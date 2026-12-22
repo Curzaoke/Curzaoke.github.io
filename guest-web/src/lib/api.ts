@@ -291,6 +291,20 @@ export async function unsubscribeWebPush(gigId: string, guestUid: string): Promi
   }).catch(() => {});
 }
 
+export async function sendTestWebPush(
+  gigId: string,
+  guestUid: string
+): Promise<{ ok: boolean; pushResult?: { sent: number; failed: number; lastStatus: number } }> {
+  const res = await fetch(apiUrl('/api/push/test', gigId), {
+    method: 'POST',
+    headers: { 'X-Guest-Uid': guestUid },
+  });
+  return (await res.json().catch(() => ({ ok: false }))) as {
+    ok: boolean;
+    pushResult?: { sent: number; failed: number; lastStatus: number };
+  };
+}
+
 export async function searchYouTubeKaraokeHybrid(
   gigId: string,
   guestUid: string,

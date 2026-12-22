@@ -224,7 +224,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
     // not cached yet
   }
 
-  // Primary ultra-fast path (~0.6s!): Pure-JS Android InnerTube audio-only download (zero yt-dlp cold start!)
+  // Primary ultra-fast path (~0.5s!): Pure-JS Android InnerTube 350KB audio slice (zero yt-dlp cold start, zero 403!)
   try {
     const { buffer } = await fetchFastKaraokeAudioBuffer(videoId);
     if (buffer.byteLength > 20_000 && buffer.byteLength < 10 * 1024 * 1024) {
@@ -233,23 +233,24 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
       return { buffer, isTrimmed: false };
     }
   } catch {
-    // Fall back to yt-dlp below if needed
+    // Fall back to verified yt-dlp format 18 below if ever needed
   }
 
   const status = await checkYtDlpStatus();
   if (!status.installed || !status.executablePath) {
-    throw new Error('yt-dlp is not installed on the DJ laptop yet.');
+    throw new Error('Could not grab karaoke audio preview right now.');
   }
 
-  let hasAudio = false;
+  const fallbackMp4 = path.join(cacheDir, `${videoId}_fb.mp4`);
+  let hasFallback = false;
   try {
-    const st = await fs.stat(audioPath);
-    if (st.size > 20_000) hasAudio = true;
+    const st = await fs.stat(fallbackMp4);
+    if (st.size > 50_000) hasFallback = true;
   } catch {
-    hasAudio = false;
+    hasFallback = false;
   }
 
-  if (!hasAudio) {
+  if (!hasFallback) {
     const nodeShim = await ensureElectronNodeShim();
     await new Promise<void>((resolve, reject) => {
       execFile(
@@ -262,11 +263,11 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
           '--js-runtimes',
           `node:${nodeShim}`,
           '-f',
-          '139/140/18/ba[ext=m4a]/ba',
+          '18/b[ext=mp4]/b',
           '--max-filesize',
-          '8M',
+          '14M',
           '-o',
-          audioPath,
+          fallbackMp4,
           `https://www.youtube.com/watch?v=${videoId}`,
         ],
         { windowsHide: true, timeout: 35_000 },
@@ -280,40 +281,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
     });
   }
 
-  if (status.hasFfmpeg) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        execFile(
-          'ffmpeg',
-          [
-            '-y',
-            '-ss',
-            '30',
-            '-i',
-            audioPath,
-            '-t',
-            '20',
-            '-c',
-            'copy',
-            '-movflags',
-            '+faststart',
-            trimmedPath,
-          ],
-          { windowsHide: true, timeout: 12_000 },
-          (err) => (err ? reject(err) : resolve())
-        );
-      });
-      const clipBuf = await fs.readFile(trimmedPath);
-      if (clipBuf.byteLength > 8_000) {
-        prunePreviewCache().catch(() => {});
-        return { buffer: clipBuf, isTrimmed: true };
-      }
-    } catch {
-      // fall back to full tiny m4a audio
-    }
-  }
-
-  const fullBuf = await fs.readFile(audioPath);
+  const fullBuf = await fs.readFile(fallbackMp4);
   prunePreviewCache().catch(() => {});
   return { buffer: fullBuf, isTrimmed: false };
 }

@@ -33,6 +33,7 @@ import {
   getGigIdFromUrl,
   getOrCreateGuestUid,
   lockStageName,
+  sendTestWebPush,
   submitSongRequest,
   subscribeWebPush,
   unsubscribeWebPush,
@@ -274,22 +275,23 @@ return () => {
       setGig(g);
       setMyRequests(reqs);
 
-      // Fire Singer Turn-to-Sing Alerts (Now Singing / Stage Call / #1 Up Next!)
+      // Fire Singer Turn-to-Sing Alerts ONLY when DJ explicitly triggers "Call to Stage" or "Up Next Alert"!
+      // Plain "Approve" into the queue NEVER falsely flashes "You're up!"
       if (stageAlertsEnabled) {
         for (const r of reqs) {
           if (!r.id) continue;
           const isNow = r.status === 'playing';
-          const isUpNext = r.status === 'approved' && r.queuePosition === 1;
+          const isExplicitUpNext =
+            r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::'));
           const callSig = isNow
             ? `now:${r.id}:${r.djNote || ''}`
-            : isUpNext
-              ? `next:${r.id}`
+            : isExplicitUpNext
+              ? `next:${r.id}:${r.djNote || ''}`
               : '';
 
           if (callSig && !alertedSignatures.current.has(callSig)) {
             alertedSignatures.current.add(callSig);
-            // Only suppress passive "next" chime on cold page load; ALWAYS alert if currently 'playing'!
-            if (firstRequestFetchDone.current || isNow) {
+            if (firstRequestFetchDone.current || isNow || isExplicitUpNext) {
               playStageCallChime();
               try {
                 navigator.vibrate?.([220, 90, 220, 90, 420]);
@@ -301,7 +303,7 @@ return () => {
                 singerName: r.singerName,
                 songTitle: r.songTitle,
                 artist: r.artist,
-                djNote: r.djNote,
+                djNote: r.djNote?.replace(/^UP_NEXT::/, ''),
               });
               if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                 try {
@@ -311,7 +313,7 @@ return () => {
                       : `⚡ GET READY, ${r.singerName} — YOU'RE UP NEXT!`,
                     {
                       body: `${r.songTitle}${r.artist ? ' — ' + r.artist : ''} • Head towards the Curzaoke stage!`,
-                      icon: './favicon.png',
+                      icon: './curzaoke-pick.png',
                       tag: callSig,
                     }
                   );
@@ -364,35 +366,65 @@ return () => {
     localStorage.setItem('kd_stage_alerts', '1');
     playStageCallChime();
 
-    if (typeof Notification !== 'undefined') {
-      try {
-        const perm = await Notification.requestPermission();
-        setBrowserNotifPermission(perm);
+    if (typeof Notification === 'undefined') {
+      showToast('In-app stage alerts active! Keep Curzaoke open for chime & vibration.');
+      return;
+    }
 
-        if (perm === 'granted' && 'serviceWorker' in navigator && 'PushManager' in window) {
-          const reg = await navigator.serviceWorker.ready;
-          let sub = await reg.pushManager.getSubscription();
-          if (!sub) {
-            const vapidKey = await fetchVapidPublicKey(gigId);
-            if (vapidKey) {
-              sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(vapidKey).buffer as ArrayBuffer,
-              });
-            }
-          }
-          if (sub) {
-            await subscribeWebPush(gigId, guestUid, sub.toJSON());
-            setPushSubscribed(true);
-            showToast('Lock-screen push alerts ON! You can even lock your phone.');
-            return;
+    try {
+      const perm = await Notification.requestPermission();
+      setBrowserNotifPermission(perm);
+
+      if (perm !== 'granted') {
+        showToast('Notifications were blocked — allow notifications in browser settings for lock-screen alerts.');
+        return;
+      }
+
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        const reg = await navigator.serviceWorker.ready;
+        const vapidKey = await fetchVapidPublicKey(gigId);
+        if (!vapidKey) {
+          showToast('Stage alerts enabled (in-app mode).');
+          return;
+        }
+
+        const keyBytes = urlBase64ToUint8Array(vapidKey).buffer as ArrayBuffer;
+        let sub = await reg.pushManager.getSubscription();
+        // Always refresh if an old VAPID key subscription exists!
+        if (sub) {
+          try {
+            await sub.unsubscribe();
+          } catch {
+            // ignore
           }
         }
-      } catch {
-        // fall back cleanly to in-app stage alerts
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: keyBytes,
+        });
+
+        await subscribeWebPush(gigId, guestUid, sub.toJSON());
+        setPushSubscribed(true);
+        const testRes = await sendTestWebPush(gigId, guestUid);
+        if (testRes.ok) {
+          showToast('✅ Lock-screen push alerts ON! Check your test notification.');
+        } else {
+          showToast(
+            `Push saved (status ${testRes.pushResult?.lastStatus ?? 'pending'}) — keep notifications allowed on this device!`
+          );
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/push service|registration failed|abort/i.test(msg)) {
+        showToast(
+          'Browser blocked background push (tip: on Brave enable "Google services for push", or use Chrome/iPhone Home Screen!).'
+        );
+        return;
       }
     }
-    showToast('Stage alerts enabled! Keep Curzaoke open or add to Home Screen.');
+    showToast('Stage alerts enabled! Keep Curzaoke open for instant alerts.');
   };
 
   const handleDisableStageAlerts = () => {
