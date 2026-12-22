@@ -75,6 +75,7 @@ export const App: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
+  const knownOnMyWaySigs = useRef<Set<string>>(new Set());
   const firstPollCompleted = useRef(false);
   const activeSearchIds = useRef<Set<string>>(new Set());
   const activeSnippetIds = useRef<Set<string>>(new Set());
@@ -169,6 +170,26 @@ export const App: React.FC = () => {
           }
         }
         knownPendingIds.current = new Set(pendingNow.map((r) => r.id));
+
+        // Detect when a singer taps "On My Way!" on their phone -> bounce right back to DJ!
+        const onWayNow = data.requests.filter((r) => r.djNote?.startsWith('ON_MY_WAY::'));
+        if (firstPollCompleted.current) {
+          for (const ow of onWayNow) {
+            const sig = `${ow.id}:${ow.djNote}`;
+            if (!knownOnMyWaySigs.current.has(sig)) {
+              if (settings.playNotificationSound) playNewRequestChime();
+              notify(`🚶 ${ow.singerName} tapped "On My Way!" — 60s stage timer started!`);
+              window.karaokeApi
+                .notifyVdjDockRequest({
+                  singerName: `🚶 ON THEIR WAY: ${ow.singerName}`,
+                  songTitle: ow.songTitle,
+                  artist: 'Heading to the mic (60s timer)',
+                })
+                .catch(() => {});
+            }
+          }
+        }
+        knownOnMyWaySigs.current = new Set(onWayNow.map((r) => `${r.id}:${r.djNote}`));
         firstPollCompleted.current = true;
 
         // Fulfill any pending Guest YouTube Search Relay queries in the background
@@ -669,10 +690,7 @@ export const App: React.FC = () => {
   const handleCallSinger = async (req: ResolvedRequest) => {
     const pushRes = await mutateRequest(req, {
       status: 'playing',
-      djNote: `🎤 STAGE CALL (${new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      })}) — It's your turn! Head up to the mic!`,
+      djNote: `STAGE_CALL::${Date.now()}::🎤 It's your turn! Head up to the mic!`,
     });
     if (pushRes && pushRes.sent > 0) {
       notify(`🎤 Lock-screen Stage Call delivered to ${req.singerName}'s phone!`);

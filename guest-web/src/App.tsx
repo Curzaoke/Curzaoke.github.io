@@ -33,6 +33,7 @@ import {
   getGigIdFromUrl,
   getOrCreateGuestUid,
   lockStageName,
+  sendOnMyWayAck,
   sendTestWebPush,
   submitSongRequest,
   subscribeWebPush,
@@ -150,12 +151,14 @@ export const App: React.FC = () => {
     NotificationPermission | 'unsupported'
   >(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
   const [stageCallModal, setStageCallModal] = useState<{
+    requestId: string;
     mode: 'now' | 'next';
     singerName: string;
     songTitle: string;
     artist: string;
     djNote?: string;
   } | null>(null);
+  const [sendingOnMyWayId, setSendingOnMyWayId] = useState<string | null>(null);
   const alertedSignatures = useRef<Set<string>>(new Set());
   const firstRequestFetchDone = useRef(false);
 
@@ -280,6 +283,8 @@ return () => {
       if (stageAlertsEnabled) {
         for (const r of reqs) {
           if (!r.id) continue;
+          const alreadyOnWay = Boolean(r.djNote?.startsWith('ON_MY_WAY::'));
+          if (alreadyOnWay) continue;
           const isNow = r.status === 'playing';
           const isExplicitUpNext =
             r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::'));
@@ -294,16 +299,17 @@ return () => {
             if (firstRequestFetchDone.current || isNow || isExplicitUpNext) {
               playStageCallChime();
               try {
-                navigator.vibrate?.([220, 90, 220, 90, 420]);
+                navigator.vibrate?.([300, 100, 300, 100, 500]);
               } catch {
                 // ignore
               }
               setStageCallModal({
+                requestId: r.id,
                 mode: isNow ? 'now' : 'next',
                 singerName: r.singerName,
                 songTitle: r.songTitle,
                 artist: r.artist,
-                djNote: r.djNote?.replace(/^UP_NEXT::/, ''),
+                djNote: r.djNote?.replace(/^(UP_NEXT|STAGE_CALL)::(?:\d+::)?/, ''),
               });
               if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                 try {
@@ -313,7 +319,7 @@ return () => {
                       : `⚡ GET READY, ${r.singerName} — YOU'RE UP NEXT!`,
                     {
                       body: `${r.songTitle}${r.artist ? ' — ' + r.artist : ''} • Head towards the Curzaoke stage!`,
-                      icon: './curzaoke-pick.png',
+                      icon: './icon-maskable-512.png',
                       tag: callSig,
                     }
                   );
@@ -640,6 +646,31 @@ return () => window.clearInterval(timer);
     showToast('Request cancelled.');
   };
 
+  const handleOnMyWay = async (requestId: string) => {
+    if (!requestId) return;
+    setSendingOnMyWayId(requestId);
+    try {
+      const updated = await sendOnMyWayAck(gigId, requestId, guestUid);
+      if (updated) {
+        setMyRequests((prev) => prev.map((r) => (r.id === requestId ? updated : r)));
+      }
+      setStageCallModal(null);
+      showToast('🚶 DJ Notified — Your 60s stage timer has started! Head to the mic!');
+    } finally {
+      setSendingOnMyWayId(null);
+    }
+  };
+
+  const activeStageCallReq = useMemo(
+    () =>
+      myRequests.find(
+        (r) =>
+          r.status === 'playing' ||
+          (r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::')))
+      ) ?? null,
+    [myRequests]
+  );
+
   const handleReRequest = async (req: SongRequestDoc) => {
     try {
       const created = await submitSongRequest(gigId, {
@@ -781,6 +812,43 @@ return (
 
   return (
     <div className="app-shell">
+      {/* Unmissable Floating Heads-Up Stage Toast Banner across ALL tabs */}
+      {activeStageCallReq && !stageCallModal ? (
+        <div
+          className={`stage-heads-up-toast ${
+            activeStageCallReq.djNote?.startsWith('ON_MY_WAY::') ? 'on-way' : ''
+          }`}
+        >
+          <div className="heads-up-copy">
+            <div className="heads-up-kicker">
+              {activeStageCallReq.djNote?.startsWith('ON_MY_WAY::')
+                ? '🚶 DJ KNOWS YOU’RE COMING!'
+                : activeStageCallReq.status === 'playing'
+                  ? '🎤 IT’S YOUR TURN ON STAGE!'
+                  : '⚡ GET READY — YOU’RE UP NEXT!'}
+            </div>
+            <div className="heads-up-song">
+              {activeStageCallReq.songTitle}
+              {activeStageCallReq.artist ? ` — ${activeStageCallReq.artist}` : ''}
+            </div>
+          </div>
+          {!activeStageCallReq.djNote?.startsWith('ON_MY_WAY::') && activeStageCallReq.id ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={sendingOnMyWayId === activeStageCallReq.id}
+              onClick={() => handleOnMyWay(activeStageCallReq.id!)}
+            >
+              <Mic2 size={14} /> On My Way!
+            </button>
+          ) : (
+            <span className="pill pill-green">
+              <CheckCircle2 size={13} /> Head to Mic
+            </span>
+          )}
+        </div>
+      ) : null}
+
       <header className="hero-header hero-centered">
         <div className="stage-spotlight" aria-hidden="true" />
         <div className="hero-inner hero-inner-centered">
@@ -1258,9 +1326,13 @@ return (
             <button
               type="button"
               className="btn btn-primary btn-full"
-              onClick={() => setStageCallModal(null)}
+              disabled={sendingOnMyWayId === stageCallModal.requestId}
+              onClick={() => handleOnMyWay(stageCallModal.requestId)}
             >
-              <Mic2 size={16} /> On My Way to the Mic!
+              <Mic2 size={16} />
+              {sendingOnMyWayId === stageCallModal.requestId
+                ? 'Telling the DJ…'
+                : 'On My Way to the Mic!'}
             </button>
           </div>
         </div>

@@ -121,6 +121,23 @@ export async function submitSongRequest(
   return data.request;
 }
 
+export async function sendOnMyWayAck(
+  gigId: string,
+  requestId: string,
+  guestUid: string
+): Promise<SongRequestDoc | null> {
+  const res = await fetch(
+    apiUrl(`/api/requests/${encodeURIComponent(requestId)}/on-my-way`, gigId),
+    {
+      method: 'POST',
+      headers: { 'X-Guest-Uid': guestUid },
+    }
+  );
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => ({}))) as { request?: SongRequestDoc };
+  return data.request ?? null;
+}
+
 export async function cancelPendingRequest(
   gigId: string,
   requestId: string,

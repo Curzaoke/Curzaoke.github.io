@@ -15,6 +15,11 @@ export interface WebPushPayload {
   body: string;
   tag?: string;
   url?: string;
+  mode?: 'now' | 'next' | 'missed' | 'test';
+  requestId?: string;
+  gigId?: string;
+  guestUid?: string;
+  apiBase?: string;
 }
 
 function b64UrlEncode(bytes: Uint8Array): string {

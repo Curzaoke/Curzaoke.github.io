@@ -1,4 +1,4 @@
-/* Curzaoke PWA Service Worker — Background Web Push Stage Alerts */
+/* Curzaoke PWA Service Worker — High-Priority Stage Alerts + "On My Way!" Action */
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -14,6 +14,11 @@ self.addEventListener('push', (event) => {
     body: 'Head up to the stage — the mic is waiting for you!',
     tag: 'curzaoke-stage-call',
     url: './?tab=mine',
+    mode: 'now',
+    requestId: '',
+    gigId: 'main',
+    guestUid: '',
+    apiBase: '',
   };
 
   if (event.data) {
@@ -26,36 +31,76 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const actions =
+    (data.mode === 'now' || data.mode === 'next') && data.requestId
+      ? [
+          { action: 'on_my_way', title: '🎤 On My Way!' },
+          { action: 'open_queue', title: 'Open Curzaoke' },
+        ]
+      : [{ action: 'open_queue', title: 'Open Curzaoke' }];
+
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: './curzaoke-pick.png',
-      badge: './favicon.png',
+      icon: './icon-maskable-512.png',
+      badge: './icon-192.png',
       tag: data.tag || 'curzaoke-stage-call',
       renotify: true,
       requireInteraction: true,
-      vibrate: [220, 90, 220, 90, 420],
-      data: { url: data.url || './?tab=mine' },
+      silent: false,
+      vibrate: [300, 100, 300, 100, 500],
+      actions,
+      data,
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
+  const d = (event.notification && event.notification.data) || {};
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || './?tab=mine';
 
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ('focus' in client) {
-          client.focus();
-          client.postMessage({ type: 'OPEN_MY_QUEUE' });
-          return;
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-    })
-  );
+  if (event.action === 'on_my_way' && d.requestId && d.apiBase && d.guestUid) {
+    const endpoint =
+      d.apiBase.replace(/\/+$/, '') +
+      '/api/requests/' +
+      encodeURIComponent(d.requestId) +
+      '/on-my-way?gig=' +
+      encodeURIComponent(d.gigId || 'main');
+
+    event.waitUntil(
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'X-Guest-Uid': d.guestUid },
+      })
+        .catch(() => {})
+        .then(() =>
+          self.registration.showNotification('🚶 DJ Notified — Head to the Mic!', {
+            body: 'Your 60-second stage timer has started — see you on stage!',
+            icon: './icon-maskable-512.png',
+            badge: './icon-192.png',
+            tag: 'curzaoke-on-my-way-ack',
+            silent: true,
+          })
+        )
+        .then(() => openOrFocusClient(d.url || './?tab=mine'))
+    );
+    return;
+  }
+
+  event.waitUntil(openOrFocusClient(d.url || './?tab=mine'));
 });
+
+function openOrFocusClient(targetUrl) {
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    for (const client of clients) {
+      if ('focus' in client) {
+        client.focus();
+        client.postMessage({ type: 'OPEN_MY_QUEUE' });
+        return;
+      }
+    }
+    if (self.clients.openWindow) {
+      return self.clients.openWindow(targetUrl);
+    }
+  });
+}

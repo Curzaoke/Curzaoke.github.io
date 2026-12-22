@@ -1564,7 +1564,45 @@ export default {
         }
       }
 
-      // 7. Single Request Update / Delete
+      // 7. Single Request Update / Delete / Guest "On My Way!" Bounce-Back
+      const onMyWayMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})\/on-my-way$/);
+      if (onMyWayMatch && request.method === 'POST') {
+        const requestId = onMyWayMatch[1];
+        const guestUid = (
+          request.headers.get('X-Guest-Uid') ??
+          url.searchParams.get('guestUid') ??
+          ''
+        ).trim();
+        if (!guestUid) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+
+        const existing = await env.DB.prepare(
+          `SELECT * FROM requests WHERE id = ? AND gig_id = ? AND guest_uid = ?`
+        )
+          .bind(requestId, gigId, guestUid)
+          .first<RequestRow>();
+        if (!existing) {
+          return jsonResponse({ error: 'Request not found' }, 404);
+        }
+
+        const now = Date.now();
+        const note = `ON_MY_WAY::${now}::🚶 On my way to the stage!`;
+        await env.DB.prepare(
+          `UPDATE requests SET dj_note = ?, updated_at = ? WHERE id = ? AND gig_id = ?`
+        )
+          .bind(note, now, requestId, gigId)
+          .run();
+
+        const updated = await env.DB.prepare(
+          `SELECT * FROM requests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(requestId, gigId)
+          .first<RequestRow>();
+
+        return jsonResponse({ ok: true, request: updated ? toRequestDoc(updated) : null });
+      }
+
       const reqMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})$/);
       if (reqMatch) {
         const requestId = reqMatch[1];
@@ -1639,9 +1677,14 @@ export default {
             if (status === 'playing' && (existing.status !== 'playing' || djNote !== existing.dj_note)) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
                 title: `🎤 IT'S YOUR TURN, ${updated.singer_name.toUpperCase()}!`,
-                body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Head up to the Curzaoke stage now!`,
+                body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Tap "On My Way!" so the DJ knows you're coming!`,
                 tag: `stage-now-${updated.id}-${Date.now()}`,
                 url: './?tab=mine',
+                mode: 'now',
+                requestId: updated.id,
+                gigId,
+                guestUid: updated.guest_uid,
+                apiBase: url.origin,
               });
             } else if (
               djNote.startsWith('UP_NEXT::') &&
@@ -1649,9 +1692,14 @@ export default {
             ) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
                 title: `⚡ GET READY, ${updated.singer_name.toUpperCase()} — YOU'RE UP NEXT!`,
-                body: `"${updated.song_title}" is coming up right next — head near the stage!`,
+                body: `"${updated.song_title}" is coming up right next — tap "On My Way!" to let the DJ know!`,
                 tag: `stage-next-${updated.id}-${Date.now()}`,
                 url: './?tab=mine',
+                mode: 'next',
+                requestId: updated.id,
+                gigId,
+                guestUid: updated.guest_uid,
+                apiBase: url.origin,
               });
             } else if (
               djNote.startsWith('MISSED_STAGE::') &&
@@ -1662,6 +1710,11 @@ export default {
                 body: `Still want to sing "${updated.song_title}"? Tap here to re-request it!`,
                 tag: `stage-missed-${updated.id}`,
                 url: './?tab=mine',
+                mode: 'missed',
+                requestId: updated.id,
+                gigId,
+                guestUid: updated.guest_uid,
+                apiBase: url.origin,
               });
             }
           }

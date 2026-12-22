@@ -150,6 +150,8 @@ async function createSplashWindow(): Promise<void> {
     show: false,
     webPreferences: { sandbox: true },
   });
+  splashWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  splashWindow.setVisibleOnAllWorkspaces(true);
 
   const html = `<!doctype html>
 <html>
@@ -308,6 +310,8 @@ async function createSplashWindow(): Promise<void> {
 
   await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   splashWindow.show();
+  splashWindow.moveTop();
+  splashWindow.focus();
 }
 
 function closeSplashWindow(): void {

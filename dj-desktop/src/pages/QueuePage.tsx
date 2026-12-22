@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   GripVertical,
   Check,
@@ -15,6 +15,7 @@ import {
   Zap,
   UserX,
   ShieldBan,
+  Timer,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -51,6 +52,58 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 }) => {
   const [showHistory, setShowHistory] = useState(false);
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasLiveTimer = activeQueue.some(
+    (r) => r.status === 'playing' || Boolean(r.djNote?.startsWith('ON_MY_WAY::'))
+  );
+
+  useEffect(() => {
+    if (!hasLiveTimer) return;
+    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [hasLiveTimer]);
+
+  const formatSec = (totalSec: number) => {
+    const s = Math.max(0, Math.floor(totalSec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const getStageTimerBadge = (req: ResolvedRequest) => {
+    if (showHistory) return null;
+    const owMatch = req.djNote?.match(/^ON_MY_WAY::(\d+)::/);
+    if (owMatch) {
+      const startedAt = Number(owMatch[1]);
+      const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
+      const remaining = Math.max(0, 60 - elapsedSec);
+      if (remaining <= 0) {
+        return (
+          <span className="pill pill-red timer-pill">
+            <Timer size={11} /> 60s Elapsed — Missed Stage?
+          </span>
+        );
+      }
+      return (
+        <span className={`pill timer-pill ${remaining <= 15 ? 'pill-amber' : 'pill-on-way'}`}>
+          <Timer size={11} /> 🚶 On Their Way! • {formatSec(remaining)}
+        </span>
+      );
+    }
+
+    const callMatch = req.djNote?.match(/^STAGE_CALL::(\d+)::/);
+    if (callMatch || req.status === 'playing') {
+      const calledAt = callMatch ? Number(callMatch[1]) : req.updatedAt;
+      const waitedSec = Math.max(0, (nowMs - calledAt) / 1000);
+      return (
+        <span className={`pill timer-pill ${waitedSec >= 45 ? 'pill-amber' : 'pill-cyan'}`}>
+          <Timer size={11} /> Waiting on stage • {formatSec(waitedSec)}
+        </span>
+      );
+    }
+    return null;
+  };
 
   const list = showHistory ? historyRequests : activeQueue;
 
@@ -133,6 +186,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                         <Mic2 size={11} /> Now Singing
                       </span>
                     ) : null}
+                    {getStageTimerBadge(req)}
                     {req.status === 'declined' ? (
                       <span
                         className={`pill ${
@@ -153,7 +207,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                   </div>
                   {req.djNote ? (
                     <div className="muted-xs" style={{ marginTop: 4 }}>
-                      DJ Note: {req.djNote.replace(/^(MISSED_STAGE|UP_NEXT)::/, '')}
+                      DJ Note: {req.djNote.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|STAGE_CALL)::(?:\d+::)?/, '')}
                     </div>
                   ) : null}
                 </div>

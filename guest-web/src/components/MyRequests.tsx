@@ -159,24 +159,32 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
     <div className="stack-md">
       {alertCard}
       {requests.map((req) => {
+        const isOnMyWay = Boolean(req.djNote?.startsWith('ON_MY_WAY::'));
         const isMissedStage =
           req.status === 'declined' && Boolean(req.djNote?.startsWith('MISSED_STAGE::'));
         const isExplicitUpNext =
           req.status === 'approved' && Boolean(req.djNote?.startsWith('UP_NEXT::'));
-        const meta = isMissedStage
+        const meta = isOnMyWay
           ? {
-              label: 'Missed Your Turn on Stage',
-              className: 'pill-amber',
-              icon: <Clock size={13} />,
+              label: 'On Your Way to Stage!',
+              className: 'pill-green',
+              icon: <CheckCircle2 size={13} />,
             }
-          : isExplicitUpNext
+          : isMissedStage
             ? {
-                label: 'Up Next — Get Ready!',
+                label: 'Missed Your Turn on Stage',
                 className: 'pill-amber',
-                icon: <BellRing size={13} />,
+                icon: <Clock size={13} />,
               }
-            : (STATUS_META[req.status] ?? STATUS_META.pending);
-        const cleanDjNote = req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT)::/, '') ?? '';
+            : isExplicitUpNext
+              ? {
+                  label: 'Up Next — Get Ready!',
+                  className: 'pill-amber',
+                  icon: <BellRing size={13} />,
+                }
+              : (STATUS_META[req.status] ?? STATUS_META.pending);
+        const cleanDjNote =
+          req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|STAGE_CALL)::(?:\d+::)?/, '') ?? '';
         const pos = req.queuePosition;
         return (
           <div

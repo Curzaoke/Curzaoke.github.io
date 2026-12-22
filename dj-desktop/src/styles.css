@@ -1760,3 +1760,15 @@ code,
   border-color: rgba(236, 201, 104, 0.6);
   color: #f8e59d;
 }
+
+.pill-on-way {
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.28), rgba(16, 185, 129, 0.24));
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.28);
+}
+
+.timer-pill {
+  font-family: 'JetBrains Mono', Consolas, monospace !important;
+  font-weight: 800;
+}
