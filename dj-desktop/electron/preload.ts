@@ -102,9 +102,19 @@ export interface KaraokeDesktopApi {
   toggleVdjDockDrawer: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
   exitVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
   updateVdjDockBadge: (badge: { pendingCount: number; queueCount: number }) => Promise<void>;
+  notifyVdjDockRequest: (payload: {
+    singerName: string;
+    songTitle: string;
+    artist?: string;
+  }) => Promise<void>;
   onVdjDockModeChanged: (
     cb: (state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }) => void
   ) => () => void;
+  minimizeWindow: () => Promise<void>;
+  toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  closeWindow: () => Promise<void>;
+  isWindowMaximized: () => Promise<{ maximized: boolean }>;
+  onWindowMaximizedChanged: (cb: (maximized: boolean) => void) => () => void;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;
@@ -179,6 +189,7 @@ const api: KaraokeDesktopApi = {
   toggleVdjDockDrawer: () => ipcRenderer.invoke('dock:toggleDrawer'),
   exitVdjDock: () => ipcRenderer.invoke('dock:exit'),
   updateVdjDockBadge: (badge) => ipcRenderer.invoke('dock:updateBadge', badge),
+  notifyVdjDockRequest: (payload) => ipcRenderer.invoke('dock:notifyRequest', payload),
   onVdjDockModeChanged: (cb) => {
     const listener = (
       _e: Electron.IpcRendererEvent,
@@ -186,6 +197,15 @@ const api: KaraokeDesktopApi = {
     ) => cb(state);
     ipcRenderer.on('dock:modeChanged', listener);
     return () => ipcRenderer.removeListener('dock:modeChanged', listener);
+  },
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window:maximizeToggle'),
+  closeWindow: () => ipcRenderer.invoke('window:close'),
+  isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onWindowMaximizedChanged: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, maximized: boolean) => cb(maximized);
+    ipcRenderer.on('window:maximizedChanged', listener);
+    return () => ipcRenderer.removeListener('window:maximizedChanged', listener);
   },
   toggleTvOverlay: (payload) => ipcRenderer.invoke('tvOverlay:toggle', payload),
   revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),

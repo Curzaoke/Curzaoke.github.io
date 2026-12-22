@@ -62,8 +62,11 @@ import { checkYtDlpStatus, installManagedYtDlp } from './ytdlpManager';
 import { refreshVirtualDjSimulator, startVirtualDjSimulator } from './vdjSimulator';
 
 let mainWindow: BrowserWindow | null = null;
+let splashWindow: BrowserWindow | null = null;
 let tvOverlayWindow: BrowserWindow | null = null;
 let dockPillWindow: BrowserWindow | null = null;
+let dockToastWindow: BrowserWindow | null = null;
+let dockToastTimer: NodeJS.Timeout | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let syncInProgress = false;
@@ -72,7 +75,11 @@ let vdjDockActive = false;
 let vdjDrawerOpen = false;
 let savedNormalBounds: Electron.Rectangle | null = null;
 let dockBadgeState = { pendingCount: 0, queueCount: 0 };
+let dockCrestSize = 92; // Resizable between 68px and 156px
 const activeSnippetIds = new Set<string>();
+
+let cachedSvgDataUrl = '';
+let cachedLiarFontDataUrl = '';
 
 const DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAWElEQVR42mP8z8DwnwENMNJSwaiBUQNGDRg1YNSAUQNGDRg1YNSAUQPoawD7////GejJw4cP/9PTgP///zPQk0fLglEDRg0YNWDUgFEDRg0YNWDUgFED6GsAAJv5D9u57Y2eAAAAAElFTkSuQmCC';
@@ -87,6 +94,197 @@ function getSvgLogoPath(): string {
   const distSvg = path.join(__dirname, '..', 'dist', 'Curzaoke.svg');
   const publicSvg = path.join(__dirname, '..', 'public', 'Curzaoke.svg');
   return app.isPackaged ? distSvg : publicSvg;
+}
+
+function getLiarFontPath(): string {
+  const srcFont = path.join(__dirname, '..', 'src', 'assets', 'LiarScript.ttf');
+  const publicFont = path.join(__dirname, '..', 'public', 'LiarScript.ttf');
+  return app.isPackaged ? publicFont : srcFont;
+}
+
+async function warmBrandAssetCache(): Promise<void> {
+  if (!cachedSvgDataUrl) {
+    try {
+      const buf = await fs.readFile(getSvgLogoPath());
+      cachedSvgDataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`;
+    } catch {
+      try {
+        const jpg = await fs.readFile(getAppIconPath());
+        cachedSvgDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  if (!cachedLiarFontDataUrl) {
+    const candidates = [
+      getLiarFontPath(),
+      path.join(__dirname, '..', 'dist', 'LiarScript.ttf'),
+      path.join(__dirname, '..', 'src', 'assets', 'LiarScript.ttf'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const fontBuf = await fs.readFile(candidate);
+        cachedLiarFontDataUrl = `data:font/ttf;base64,${fontBuf.toString('base64')}`;
+        break;
+      } catch {
+        // try next
+      }
+    }
+  }
+}
+
+async function createSplashWindow(): Promise<void> {
+  await warmBrandAssetCache();
+  splashWindow = new BrowserWindow({
+    width: 500,
+    height: 330,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    center: true,
+    show: false,
+    webPreferences: { sandbox: true },
+  });
+
+  const html = `<!doctype html>
+<html>
+<head><style>
+  ${
+    cachedLiarFontDataUrl
+      ? `@font-face { font-family: 'Liar Script'; src: url('${cachedLiarFontDataUrl}') format('truetype'); }`
+      : ''
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 500px;
+    height: 330px;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  .card {
+    position: relative;
+    width: 472px;
+    height: 302px;
+    border-radius: 28px;
+    background: linear-gradient(155deg, rgba(11, 18, 42, 0.97), rgba(4, 7, 18, 0.99));
+    border: 1.5px solid rgba(236, 201, 104, 0.48);
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    overflow: hidden;
+    animation: cardIn 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: scale(0.93) translateY(8px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .aura {
+    position: absolute;
+    top: -60px;
+    width: 300px;
+    height: 220px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(59, 130, 246, 0.42), rgba(236, 201, 104, 0.2), transparent 72%);
+    filter: blur(22px);
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); opacity: 0.85; }
+    50% { transform: scale(1.12); opacity: 1; }
+  }
+  .crest {
+    position: relative;
+    z-index: 1;
+    width: 108px;
+    height: 108px;
+    object-fit: contain;
+    filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.55)) drop-shadow(0 6px 14px rgba(0,0,0,0.65));
+    animation: crestFloat 2.6s ease-in-out infinite;
+  }
+  @keyframes crestFloat {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-4px); }
+  }
+  .brand {
+    position: relative;
+    z-index: 1;
+    font-family: 'Liar Script', Georgia, cursive;
+    font-size: 52px;
+    line-height: 0.92;
+    background: linear-gradient(180deg, #ffffff 10%, #f8e59d 64%, #d4a62e 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    padding: 0 8px;
+  }
+  .tagline {
+    position: relative;
+    z-index: 1;
+    font-family: 'Liar Script', Georgia, cursive;
+    font-size: 20px;
+    color: #dbeafe;
+    margin-top: -6px;
+  }
+  .bar-wrap {
+    position: relative;
+    z-index: 1;
+    width: 240px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .bar-fill {
+    width: 45%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #ecc968, #ffffff);
+    animation: slideBar 1.2s ease-in-out infinite;
+  }
+  @keyframes slideBar {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(250%); }
+  }
+  .status {
+    position: relative;
+    z-index: 1;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #93a3c7;
+  }
+</style></head>
+<body>
+  <div class="card">
+    <div class="aura"></div>
+    ${cachedSvgDataUrl ? `<img class="crest" src="${cachedSvgDataUrl}" />` : ''}
+    <div class="brand">Curzaoke</div>
+    <div class="tagline">everybody's a star</div>
+    <div class="bar-wrap"><div class="bar-fill"></div></div>
+    <div class="status">Launching VirtualDJ Companion</div>
+  </div>
+</body></html>`;
+
+  await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  splashWindow.show();
+}
+
+function closeSplashWindow(): void {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.destroy();
+    splashWindow = null;
+  }
 }
 
 async function fulfillGuestSnippet(videoId: string): Promise<{ ok: boolean; error?: string }> {
@@ -111,166 +309,437 @@ async function fulfillGuestSnippet(videoId: string): Promise<{ ok: boolean; erro
   }
 }
 
-async function renderDockPillHtml(): Promise<string> {
-  let svgDataUrl = '';
-  try {
-    const buf = await fs.readFile(getSvgLogoPath());
-    svgDataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`;
-  } catch {
-    try {
-      const jpg = await fs.readFile(getAppIconPath());
-      svgDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
-    } catch {
-      // ignore
+function computeDockPillWindowDimensions(crestSize: number): { width: number; height: number } {
+  const clamped = Math.max(68, Math.min(156, Math.round(crestSize)));
+  return {
+    width: clamped + 32,
+    height: clamped + 44,
+  };
+}
+
+function positionDrawerAnchoredToPill(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || !vdjDockActive) return;
+  const pillBounds =
+    dockPillWindow && !dockPillWindow.isDestroyed() ? dockPillWindow.getBounds() : null;
+  const display = pillBounds
+    ? screen.getDisplayMatching(pillBounds)
+    : screen.getPrimaryDisplay();
+  const work = display.workArea;
+
+  const drawerWidth = 428;
+  const drawerHeight = Math.min(Math.max(540, work.height - 40), Math.max(580, work.height - 24));
+
+  let x = work.x + work.width - drawerWidth - 10;
+  let y = work.y + 12;
+
+  if (pillBounds) {
+    const pillCenterX = pillBounds.x + pillBounds.width / 2;
+    const workCenterX = work.x + work.width / 2;
+    // Stick cleanly to the side of the Curzaoke Crest that has more room on screen
+    if (pillCenterX >= workCenterX) {
+      // Crest is on right side -> stick drawer directly to the LEFT of the crest!
+      x = pillBounds.x - drawerWidth - 8;
+      if (x < work.x + 8) {
+        // Not enough space left -> tuck cleanly right BELOW the crest
+        x = work.x + work.width - drawerWidth - 10;
+        y = pillBounds.y + pillBounds.height + 6;
+      } else {
+        y = pillBounds.y;
+      }
+    } else {
+      // Crest is on left side -> stick drawer directly to the RIGHT of the crest!
+      x = pillBounds.x + pillBounds.width + 8;
+      if (x + drawerWidth > work.x + work.width - 8) {
+        x = work.x + 10;
+        y = pillBounds.y + pillBounds.height + 6;
+      } else {
+        y = pillBounds.y;
+      }
     }
   }
 
+  // Clamp cleanly inside screen workArea
+  const maxHeight = Math.max(500, work.y + work.height - y - 10);
+  const finalHeight = Math.min(drawerHeight, maxHeight);
+  if (y + finalHeight > work.y + work.height - 8) {
+    y = Math.max(work.y + 8, work.y + work.height - finalHeight - 8);
+  }
+  x = Math.max(work.x + 8, Math.min(work.x + work.width - drawerWidth - 8, x));
+
+  mainWindow.setBounds({
+    x: Math.round(x),
+    y: Math.round(y),
+    width: drawerWidth,
+    height: Math.round(finalHeight),
+  });
+}
+
+function renderDockPillHtml(): string {
   const pending = dockBadgeState.pendingCount;
   const queue = dockBadgeState.queueCount;
-  const badgeText =
-    pending > 0 ? `${pending} NEW` : queue > 0 ? `${queue} QUEUE` : 'VDJ READY';
-  const badgeClass = pending > 0 ? 'badge badge-amber' : 'badge badge-gold';
+  const countText = pending > 0 ? String(pending) : queue > 0 ? String(queue) : '';
 
   return `<!doctype html>
 <html>
 <head><style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    width: 256px;
-    height: 58px;
+  html, body {
+    width: 100%;
+    height: 100%;
     background: transparent;
     font-family: 'Segoe UI', system-ui, sans-serif;
     user-select: none;
     overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
-  .pill {
-    width: 248px;
-    height: 48px;
-    border-radius: 999px;
-    background: linear-gradient(135deg, rgba(11, 20, 48, 0.96), rgba(5, 8, 22, 0.98));
-    border: 1.8px solid ${pending > 0 ? '#f59e0b' : 'rgba(236, 201, 104, 0.8)'};
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 ${pending > 0 ? '18px rgba(245, 158, 11, 0.45)' : '14px rgba(59, 130, 246, 0.25)'};
+  body {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px 0 10px;
+    justify-content: flex-start;
+    padding-top: 8px;
+  }
+  .crest-stage {
+    position: relative;
+    width: var(--crest-size, ${dockCrestSize}px);
+    height: var(--crest-size, ${dockCrestSize}px);
+    display: grid;
+    place-items: center;
     -webkit-app-region: drag;
   }
-  .crest {
-    width: 28px;
-    height: 28px;
-    object-fit: contain;
-    flex-shrink: 0;
-    filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.5));
+  .crest-aura {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(59, 130, 246, 0.48), rgba(236, 201, 104, 0.25), transparent 72%);
+    filter: blur(8px);
+    pointer-events: none;
+    transition: transform 0.2s ease, opacity 0.2s ease;
   }
-  .toggle-btn {
-    flex: 1;
-    min-width: 0;
+  body.has-pending .crest-aura {
+    background: radial-gradient(circle, rgba(245, 158, 11, 0.7), rgba(236, 201, 104, 0.35), transparent 72%);
+    animation: auraPulse 1.6s ease-in-out infinite;
+  }
+  @keyframes auraPulse {
+    0%, 100% { transform: scale(0.95); opacity: 0.78; }
+    50% { transform: scale(1.16); opacity: 1; }
+  }
+  .crest-btn {
+    position: relative;
+    z-index: 2;
+    width: 92%;
+    height: 92%;
     border: none;
     background: transparent;
-    color: #f8fafc;
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-    text-align: left;
-    padding: 4px 2px;
-    -webkit-app-region: no-drag;
-  }
-  .brand {
-    font-size: 13px;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    color: #f8e59d;
-    white-space: nowrap;
-  }
-  .badge {
-    font-size: 10px;
-    font-weight: 800;
-    padding: 2px 7px;
-    border-radius: 999px;
-    letter-spacing: 0.05em;
-    white-space: nowrap;
-  }
-  .badge-amber {
-    background: linear-gradient(135deg, #fbbf24, #d97706);
-    color: #050814;
-  }
-  .badge-gold {
-    background: rgba(236, 201, 104, 0.16);
-    border: 1px solid rgba(236, 201, 104, 0.35);
-    color: #f5dc86;
-  }
-  .action-btn {
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.07);
-    color: #e2e8f0;
-    width: 28px;
-    height: 28px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
+    padding: 0;
     cursor: pointer;
     display: grid;
     place-items: center;
-    flex-shrink: 0;
+    transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
     -webkit-app-region: no-drag;
   }
-  .action-btn:hover {
-    background: rgba(236, 201, 104, 0.24);
-    border-color: rgba(236, 201, 104, 0.6);
+  .crest-btn:hover {
+    transform: scale(1.06);
+  }
+  .crest-btn:active {
+    transform: scale(0.94);
+  }
+  .crest-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 10px rgba(96, 165, 250, 0.45));
+    pointer-events: none;
+  }
+  .badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    z-index: 4;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 900;
+    display: ${countText ? 'grid' : 'none'};
+    place-items: center;
+    border: 2px solid #060a18;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+    background: ${pending > 0 ? 'linear-gradient(135deg, #fbbf24, #ef4444)' : 'linear-gradient(135deg, #f5dc86, #c69422)'};
+    color: ${pending > 0 ? '#ffffff' : '#060a18'};
+  }
+  .badge.ring::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    border: 2px solid #f59e0b;
+    animation: sonar 1.5s ease-out infinite;
+  }
+  @keyframes sonar {
+    0% { transform: scale(0.85); opacity: 0.9; }
+    100% { transform: scale(1.7); opacity: 0; }
+  }
+  .mini-tools {
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: rgba(8, 13, 30, 0.9);
+    border: 1px solid rgba(236, 201, 104, 0.32);
+    box-shadow: 0 6px 16px rgba(0,0,0,0.55);
+    opacity: 0.16;
+    transition: opacity 0.16s ease;
+    -webkit-app-region: no-drag;
+  }
+  body:hover .mini-tools {
+    opacity: 1;
+  }
+  .drag-grip {
+    font-size: 10px;
+    color: #93a3c7;
+    padding: 0 3px;
+    cursor: grab;
+    -webkit-app-region: drag;
+  }
+  .tool-btn {
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: #f8fafc;
+    width: 19px;
+    height: 19px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    line-height: 1;
+  }
+  .tool-btn:hover {
+    background: rgba(236, 201, 104, 0.35);
     color: #fff;
   }
 </style></head>
-<body>
-  <div class="pill">
-    ${svgDataUrl ? `<img class="crest" src="${svgDataUrl}" />` : ''}
-    <button class="toggle-btn" title="Open/Hide Curzaoke VDJ Drawer (Ctrl+Shift+K)" onclick="window.location.href='curzaoke://toggle'">
-      <span class="brand">Curzaoke</span>
-      <span class="${badgeClass}">${badgeText}</span>
+<body class="${pending > 0 ? 'has-pending' : ''}">
+  <div class="crest-stage">
+    <div class="crest-aura"></div>
+    <button class="crest-btn" id="toggleBtn" title="Click to open/close Curzaoke Drawer (Ctrl+Shift+K) • Scroll to resize">
+      ${cachedSvgDataUrl ? `<img class="crest-img" src="${cachedSvgDataUrl}" />` : ''}
     </button>
-    <button class="action-btn" title="Exit Dock Mode (Restore Full Window)" onclick="window.location.href='curzaoke://exit'">⤢</button>
+    <div class="badge ${pending > 0 ? 'ring' : ''}" id="badgeEl">${countText}</div>
   </div>
+  <div class="mini-tools" title="Drag ⠿ to move • −/+ to resize • ⤢ full window">
+    <span class="drag-grip">⠿</span>
+    <button class="tool-btn" id="smallerBtn" title="Make logo smaller">−</button>
+    <button class="tool-btn" id="largerBtn" title="Make logo larger">+</button>
+    <button class="tool-btn" id="exitBtn" title="Restore full window">⤢</button>
+  </div>
+  <script>
+    const emit = (cmd) => { window.location.href = 'curzaoke://' + cmd; };
+    document.getElementById('toggleBtn').addEventListener('click', () => emit('toggle'));
+    document.getElementById('smallerBtn').addEventListener('click', () => emit('resize-down'));
+    document.getElementById('largerBtn').addEventListener('click', () => emit('resize-up'));
+    document.getElementById('exitBtn').addEventListener('click', () => emit('exit'));
+    window.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      emit(e.deltaY < 0 ? 'resize-up' : 'resize-down');
+    }, { passive: false });
+    window.__updateCurzaokeBadge = (pending, queue, size) => {
+      if (size) {
+        document.documentElement.style.setProperty('--crest-size', size + 'px');
+      }
+      document.body.classList.toggle('has-pending', pending > 0);
+      const el = document.getElementById('badgeEl');
+      if (!el) return;
+      const txt = pending > 0 ? String(pending) : queue > 0 ? String(queue) : '';
+      el.textContent = txt;
+      el.style.display = txt ? 'grid' : 'none';
+      el.classList.toggle('ring', pending > 0);
+      el.style.background = pending > 0
+        ? 'linear-gradient(135deg, #fbbf24, #ef4444)'
+        : 'linear-gradient(135deg, #f5dc86, #c69422)';
+      el.style.color = pending > 0 ? '#ffffff' : '#060a18';
+    };
+  </script>
 </body></html>`;
 }
 
-async function ensureDockPillWindow(): Promise<void> {
-  const primary = screen.getPrimaryDisplay();
-  const work = primary.workArea;
-  if (!dockPillWindow || dockPillWindow.isDestroyed()) {
-    dockPillWindow = new BrowserWindow({
-      width: 256,
-      height: 58,
-      x: work.x + work.width - 266,
-      y: work.y + 10,
+function updateDockPillLive(): void {
+  if (!dockPillWindow || dockPillWindow.isDestroyed()) return;
+  dockPillWindow.webContents
+    .executeJavaScript(
+      `window.__updateCurzaokeBadge && window.__updateCurzaokeBadge(${dockBadgeState.pendingCount}, ${dockBadgeState.queueCount}, ${dockCrestSize})`
+    )
+    .catch(() => {});
+}
+
+function resizeDockPill(delta: number): void {
+  const next = Math.max(68, Math.min(156, dockCrestSize + delta));
+  if (next === dockCrestSize) return;
+  dockCrestSize = next;
+  if (dockPillWindow && !dockPillWindow.isDestroyed()) {
+    const old = dockPillWindow.getBounds();
+    const dims = computeDockPillWindowDimensions(dockCrestSize);
+    const centerX = old.x + old.width / 2;
+    const centerY = old.y + old.height / 2;
+    dockPillWindow.setBounds({
+      x: Math.round(centerX - dims.width / 2),
+      y: Math.round(centerY - dims.height / 2),
+      width: dims.width,
+      height: dims.height,
+    });
+    updateDockPillLive();
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
+    }
+  }
+}
+
+async function showDockRequestNotification(payload: {
+  singerName: string;
+  songTitle: string;
+  artist?: string;
+}): Promise<void> {
+  if (!vdjDockActive || !dockPillWindow || dockPillWindow.isDestroyed()) return;
+  const pill = dockPillWindow.getBounds();
+  const display = screen.getDisplayMatching(pill);
+  const work = display.workArea;
+  const toastW = 310;
+  const toastH = 72;
+
+  const placeLeft = pill.x + pill.width / 2 >= work.x + work.width / 2;
+  const x = placeLeft
+    ? Math.max(work.x + 8, pill.x - toastW - 8)
+    : Math.min(work.x + work.width - toastW - 8, pill.x + pill.width + 8);
+  const y = Math.max(work.y + 8, Math.min(work.y + work.height - toastH - 8, pill.y + 8));
+
+  if (!dockToastWindow || dockToastWindow.isDestroyed()) {
+    dockToastWindow = new BrowserWindow({
+      width: toastW,
+      height: toastH,
+      x: Math.round(x),
+      y: Math.round(y),
       frame: false,
       transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
+      focusable: false,
       hasShadow: false,
       webPreferences: { sandbox: true },
     });
-    dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
-    dockPillWindow.webContents.on('will-navigate', (e, url) => {
-      if (url.startsWith('curzaoke://')) {
+    dockToastWindow.setAlwaysOnTop(true, 'screen-saver');
+    dockToastWindow.webContents.on('will-navigate', (e, url) => {
+      if (url === 'curzaoke://open-inbox') {
         e.preventDefault();
-        if (url === 'curzaoke://toggle') {
-          applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
-        } else if (url === 'curzaoke://exit') {
-          applyVdjDockMode(false, false).catch(() => {});
-        }
+        if (dockToastWindow && !dockToastWindow.isDestroyed()) dockToastWindow.hide();
+        applyVdjDockMode(true, true).catch(() => {});
       }
     });
-    dockPillWindow.on('closed', () => {
-      dockPillWindow = null;
+    dockToastWindow.on('closed', () => {
+      dockToastWindow = null;
     });
+  } else {
+    dockToastWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: toastW, height: toastH });
   }
-  const html = await renderDockPillHtml();
-  await dockPillWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `<!doctype html>
+<html><head><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 310px; height: 72px; background: transparent; font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; padding: 4px; }
+  .toast {
+    width: 100%; height: 100%; border-radius: 16px;
+    background: linear-gradient(135deg, rgba(13, 22, 52, 0.97), rgba(6, 10, 24, 0.98));
+    border: 1.5px solid rgba(245, 158, 11, 0.85);
+    box-shadow: 0 10px 26px rgba(0,0,0,0.68), 0 0 18px rgba(245,158,11,0.28);
+    padding: 9px 13px; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+    cursor: pointer; animation: popIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes popIn { from { opacity: 0; transform: translateX(12px) scale(0.96); } to { opacity: 1; transform: translateX(0) scale(1); } }
+  .kicker { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #fbbf24; }
+  .song { font-size: 13px; font-weight: 800; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 11px; color: #cbd5f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style></head>
+<body>
+  <div class="toast" onclick="window.location.href='curzaoke://open-inbox'">
+    <div class="kicker">🎤 New Curzaoke Request</div>
+    <div class="song">${esc(payload.songTitle)}</div>
+    <div class="sub">${esc(payload.singerName)}${payload.artist ? ' • ' + esc(payload.artist) : ''}</div>
+  </div>
+</body></html>`;
+
+  await dockToastWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  dockToastWindow.showInactive();
+
+  if (dockToastTimer) clearTimeout(dockToastTimer);
+  dockToastTimer = setTimeout(() => {
+    if (dockToastWindow && !dockToastWindow.isDestroyed()) {
+      dockToastWindow.hide();
+    }
+  }, 5500);
+}
+
+async function ensureDockPillWindow(): Promise<void> {
+  if (dockPillWindow && !dockPillWindow.isDestroyed()) {
+    updateDockPillLive();
+    if (!dockPillWindow.isVisible()) dockPillWindow.showInactive();
+    return;
+  }
+
+  await warmBrandAssetCache();
+  const primary = screen.getPrimaryDisplay();
+  const work = primary.workArea;
+  const dims = computeDockPillWindowDimensions(dockCrestSize);
+
+  dockPillWindow = new BrowserWindow({
+    width: dims.width,
+    height: dims.height,
+    x: work.x + work.width - dims.width - 14,
+    y: work.y + 18,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    webPreferences: { sandbox: true },
+  });
+  dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  dockPillWindow.on('moved', () => {
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
+    }
+  });
+
+  dockPillWindow.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('curzaoke://')) {
+      e.preventDefault();
+      if (url === 'curzaoke://toggle') {
+        applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
+      } else if (url === 'curzaoke://exit') {
+        applyVdjDockMode(false, false).catch(() => {});
+      } else if (url === 'curzaoke://resize-up') {
+        resizeDockPill(14);
+      } else if (url === 'curzaoke://resize-down') {
+        resizeDockPill(-14);
+      }
+    }
+  });
+
+  dockPillWindow.on('closed', () => {
+    dockPillWindow = null;
+  });
+
+  await dockPillWindow.loadURL(
+    `data:text/html;charset=utf-8,${encodeURIComponent(renderDockPillHtml())}`
+  );
   dockPillWindow.showInactive();
 }
 
@@ -287,35 +756,46 @@ async function applyVdjDockMode(
   const work = primary.workArea;
 
   if (active) {
-    if (!vdjDockActive) {
+    const enteringDock = !vdjDockActive;
+    if (enteringDock) {
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
       savedNormalBounds = mainWindow.getBounds();
+      vdjDockActive = true;
+      mainWindow.setMinimumSize(390, 500);
+      mainWindow.setAlwaysOnTop(true, 'floating');
     }
-    vdjDockActive = true;
+
     vdjDrawerOpen = drawerOpen;
 
-    mainWindow.setMinimumSize(390, 520);
-    mainWindow.setAlwaysOnTop(true, 'floating');
-    const drawerWidth = 432;
-    const drawerHeight = Math.max(540, work.height - 84);
-    mainWindow.setBounds({
-      x: work.x + work.width - drawerWidth - 8,
-      y: work.y + 74,
-      width: drawerWidth,
-      height: drawerHeight,
-    });
-
-    await ensureDockPillWindow();
-
-    if (drawerOpen) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
+    // Instant toggle path: if pill already exists, do ZERO HTML reloading!
+    if (dockPillWindow && !dockPillWindow.isDestroyed()) {
+      if (drawerOpen) {
+        positionDrawerAnchoredToPill();
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        mainWindow.hide();
+      }
+      if (!dockPillWindow.isVisible()) dockPillWindow.showInactive();
     } else {
-      mainWindow.hide();
+      await ensureDockPillWindow();
+      positionDrawerAnchoredToPill();
+      if (drawerOpen) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        mainWindow.hide();
+      }
     }
   } else {
     vdjDockActive = false;
     vdjDrawerOpen = false;
+    if (dockToastWindow && !dockToastWindow.isDestroyed()) {
+      dockToastWindow.destroy();
+      dockToastWindow = null;
+    }
     if (dockPillWindow && !dockPillWindow.isDestroyed()) {
       dockPillWindow.destroy();
       dockPillWindow = null;
@@ -469,11 +949,14 @@ function createTray(): void {
 }
 
 function createWindow(): void {
+  const bootStartedAt = Date.now();
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 840,
     minWidth: 1000,
     minHeight: 680,
+    frame: false,
+    show: false,
     backgroundColor: '#050814',
     title: 'Curzaoke Collection — Virtual DJ Companion',
     icon: getAppIconPath(),
@@ -492,6 +975,26 @@ function createWindow(): void {
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
+
+  mainWindow.once('ready-to-show', () => {
+    const elapsed = Date.now() - bootStartedAt;
+    const minSplashMs = 1100;
+    const delay = Math.max(0, minSplashMs - elapsed);
+    setTimeout(() => {
+      closeSplashWindow();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    }, delay);
+  });
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximizedChanged', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximizedChanged', false);
+  });
 
   mainWindow.on('close', (event) => {
     const settings = loadSettings();
@@ -779,6 +1282,30 @@ function registerIpcHandlers(): void {
     getDirectKaraokeStreamUrl(youtubeUrl)
   );
 
+  // Custom Frameless Window Controls
+  ipcMain.handle('window:minimize', () => {
+    mainWindow?.minimize();
+  });
+  ipcMain.handle('window:maximizeToggle', () => {
+    if (!mainWindow) return { maximized: false };
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return { maximized: false };
+    }
+    mainWindow.maximize();
+    return { maximized: true };
+  });
+  ipcMain.handle('window:close', () => {
+    if (vdjDockActive) {
+      applyVdjDockMode(true, false).catch(() => {});
+      return;
+    }
+    mainWindow?.close();
+  });
+  ipcMain.handle('window:isMaximized', () => ({
+    maximized: Boolean(mainWindow?.isMaximized()),
+  }));
+
   // VirtualDJ Floating Docked Companion Mode
   ipcMain.handle('dock:getState', () => ({ vdjDockActive, vdjDrawerOpen }));
   ipcMain.handle('dock:enter', () => applyVdjDockMode(true, true));
@@ -797,9 +1324,14 @@ function registerIpcHandlers(): void {
         queueCount: Math.max(0, Number(badge.queueCount) || 0),
       };
       if (changed && vdjDockActive && dockPillWindow && !dockPillWindow.isDestroyed()) {
-        const html = await renderDockPillHtml();
-        await dockPillWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+        updateDockPillLive();
       }
+    }
+  );
+  ipcMain.handle(
+    'dock:notifyRequest',
+    async (_e, payload: { singerName: string; songTitle: string; artist?: string }) => {
+      await showDockRequestNotification(payload);
     }
   );
 
@@ -948,9 +1480,10 @@ if (!gotLock) {
     showMainWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     registerIpcHandlers();
     createTray();
+    await createSplashWindow().catch(() => {});
     createWindow();
     refreshFolderWatcher();
 
@@ -1007,6 +1540,11 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     folderWatcher.stop();
+    closeSplashWindow();
+    if (dockToastWindow && !dockToastWindow.isDestroyed()) {
+      dockToastWindow.destroy();
+      dockToastWindow = null;
+    }
     if (dockPillWindow && !dockPillWindow.isDestroyed()) {
       dockPillWindow.destroy();
       dockPillWindow = null;

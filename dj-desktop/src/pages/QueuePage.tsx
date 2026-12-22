@@ -12,6 +12,7 @@ import {
   Send,
   RefreshCw,
   MonitorPlay,
+  BellRing,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -19,6 +20,7 @@ interface QueuePageProps {
   activeQueue: ResolvedRequest[];
   historyRequests: ResolvedRequest[];
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
+  onCallSinger: (req: ResolvedRequest) => Promise<void>;
   onDelete: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
@@ -31,6 +33,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   activeQueue,
   historyRequests,
   onSetStatus,
+  onCallSinger,
   onDelete,
   onOpenSourcing,
   onSyncVdjPlaylist,
@@ -207,6 +210,14 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 
                   {!showHistory ? (
                     <>
+                      <button
+                        type="button"
+                        className="btn btn-amber btn-xs"
+                        onClick={() => onCallSinger(req)}
+                        title="Alert singer's phone right now that it's their turn on stage!"
+                      >
+                        <BellRing size={13} /> {isPlaying ? 'Buzz Again' : 'Call to Stage'}
+                      </button>
                       {!isPlaying ? (
                         <button
                           type="button"

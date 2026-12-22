@@ -14,8 +14,12 @@ import {
   PanelRight,
   Maximize2,
   Minimize2,
+  Minus,
+  Square,
+  Copy as RestoreIcon,
 } from 'lucide-react';
 import {
+  cleanYouTubeKaraokeTitle,
   extensionToFormat,
   makeTrackId,
   normalizeForSearch,
@@ -66,6 +70,7 @@ export const App: React.FC = () => {
   const [dismissedSetupBanner, setDismissedSetupBanner] = useState(false);
   const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
   const [vdjDockActive, setVdjDockActive] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
   const firstPollCompleted = useRef(false);
@@ -77,28 +82,32 @@ export const App: React.FC = () => {
     window.setTimeout(() => setToast(''), 3800);
   };
 
-  // Load persisted settings, local library index, yt-dlp status, & VDJ Dock state on boot
+  // Load persisted settings, local library index, yt-dlp status, VDJ Dock, & window state on boot
   useEffect(() => {
     (async () => {
-      const [loadedSettings, loadedIndex, dlp, dockState] = await Promise.all([
+      const [loadedSettings, loadedIndex, dlp, dockState, maxState] = await Promise.all([
         window.karaokeApi.getSettings(),
         window.karaokeApi.getLibraryIndex(),
         window.karaokeApi.getYtDlpStatus(),
         window.karaokeApi.getVdjDockState(),
+        window.karaokeApi.isWindowMaximized(),
       ]);
       setSettings(loadedSettings);
       setTracks(loadedIndex.tracks);
       setScannedAt(loadedIndex.scannedAt);
       setYtdlpStatus(dlp);
       setVdjDockActive(dockState.vdjDockActive);
+      setIsMaximized(maxState.maximized);
     })();
     const unsubProg = window.karaokeApi.onYtDlpProgress((prog) => setYtdlpProgress(prog));
     const unsubDock = window.karaokeApi.onVdjDockModeChanged((s) =>
       setVdjDockActive(s.vdjDockActive)
     );
+    const unsubMax = window.karaokeApi.onWindowMaximizedChanged((m) => setIsMaximized(m));
     return () => {
       unsubProg();
       unsubDock();
+      unsubMax();
     };
   }, []);
 
@@ -139,9 +148,23 @@ export const App: React.FC = () => {
         setRemoteRequests(data.requests);
 
         const pendingNow = data.requests.filter((r) => r.status === 'pending');
-        if (firstPollCompleted.current && settings.playNotificationSound) {
-          const hasNew = pendingNow.some((r) => !knownPendingIds.current.has(r.id));
-          if (hasNew) playNewRequestChime();
+        if (firstPollCompleted.current) {
+          const freshReqs = pendingNow.filter((r) => !knownPendingIds.current.has(r.id));
+          if (freshReqs.length > 0) {
+            if (settings.playNotificationSound) playNewRequestChime();
+            const newest = freshReqs[freshReqs.length - 1];
+            const display =
+              newest.youtubeUrl || /karaoke|sing king|karafun|\|/i.test(newest.songTitle)
+                ? cleanYouTubeKaraokeTitle(newest.songTitle)
+                : { artist: newest.artist, title: newest.songTitle };
+            window.karaokeApi
+              .notifyVdjDockRequest({
+                singerName: newest.singerName,
+                songTitle: display.title || newest.songTitle,
+                artist: newest.artist || display.artist,
+              })
+              .catch(() => {});
+          }
         }
         knownPendingIds.current = new Set(pendingNow.map((r) => r.id));
         firstPollCompleted.current = true;
@@ -217,15 +240,29 @@ export const App: React.FC = () => {
 
   const resolvedRequests: ResolvedRequest[] = useMemo(() => {
     return activeSourceRequests.map((req) => {
+      // Automatically clean any legacy or messy YouTube karaoke titles in Inbox & Queue
+      const looksMessy =
+        !req.inLibrary &&
+        (Boolean(req.youtubeUrl) ||
+          /(\bkaraoke\b|\bsing\s*king\b|\bkarafun\b|\bwith\s+lyrics\b|\|)/i.test(req.songTitle));
+      const parsed = looksMessy ? cleanYouTubeKaraokeTitle(req.songTitle) : null;
+      const cleanTitle = parsed?.title || req.songTitle;
+      const cleanArtist = req.artist || parsed?.artist || '';
+
       let localFilePath: string | null = sourcedFileByReq[req.id] ?? null;
       if (!localFilePath && req.trackId) {
         localFilePath = trackById.get(req.trackId)?.filePath ?? null;
       }
       if (!localFilePath) {
-        const key = `${normalizeForSearch(req.artist)}|${normalizeForSearch(req.songTitle)}`;
+        const key = `${normalizeForSearch(cleanArtist)}|${normalizeForSearch(cleanTitle)}`;
         localFilePath = trackByNormalized.get(key)?.filePath ?? null;
       }
-      return { ...req, localFilePath };
+      return {
+        ...req,
+        songTitle: cleanTitle,
+        artist: cleanArtist,
+        localFilePath,
+      };
     });
   }, [activeSourceRequests, sourcedFileByReq, trackById, trackByNormalized]);
 
@@ -561,12 +598,101 @@ export const App: React.FC = () => {
     setCurrentPin(res.pin);
   };
 
+  const handleCallSinger = async (req: ResolvedRequest) => {
+    await mutateRequest(req, {
+      status: 'playing',
+      djNote: `🎤 STAGE CALL (${new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}) — It's your turn! Head up to the mic!`,
+    });
+    notify(`Sent live Stage Call alert to ${req.singerName}'s phone!`);
+  };
+
   if (!settings) {
-    return <div className="boot-screen">Loading Karaoke Desk…</div>;
+    return <div className="boot-screen">Loading Curzaoke Collection…</div>;
   }
 
   return (
-    <div className={`desktop-shell ${vdjDockActive ? 'vdj-dock-mode' : ''}`}>
+    <div className={`window-frame ${vdjDockActive ? 'is-docked' : ''}`}>
+      <header className="adaptive-titlebar">
+        <div className="titlebar-drag">
+          <img src="./Curzaoke.svg" alt="" className="titlebar-crest" />
+          <span className="titlebar-title">Curzaoke Collection</span>
+          <span className={`titlebar-pill ${cloudConnected ? 'live' : ''}`}>
+            <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
+            {vdjDockActive
+              ? 'VDJ Dock • Always On Top'
+              : cloudConnected
+                ? 'Booth Live'
+                : 'Offline'}
+          </span>
+        </div>
+
+        <div className="titlebar-controls">
+          <button
+            type="button"
+            className={`titlebar-btn titlebar-dock-btn ${vdjDockActive ? 'active' : ''}`}
+            title={
+              vdjDockActive
+                ? 'Exit VirtualDJ Dock Mode (Restore Full Window)'
+                : 'Dock Over VirtualDJ (Ctrl+Shift+K)'
+            }
+            onClick={() =>
+              vdjDockActive
+                ? window.karaokeApi.exitVdjDock()
+                : window.karaokeApi.enterVdjDock()
+            }
+          >
+            <PanelRight size={13} />
+            <span>{vdjDockActive ? 'Full' : 'VDJ Dock'}</span>
+          </button>
+
+          {vdjDockActive ? (
+            <button
+              type="button"
+              className="titlebar-btn"
+              title="Collapse into Floating Crest (Ctrl+Shift+K)"
+              onClick={() => window.karaokeApi.toggleVdjDockDrawer()}
+            >
+              <Minimize2 size={13} />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="titlebar-btn"
+                title="Minimize"
+                onClick={() => window.karaokeApi.minimizeWindow()}
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className="titlebar-btn"
+                title={isMaximized ? 'Restore' : 'Maximize'}
+                onClick={async () => {
+                  const res = await window.karaokeApi.toggleMaximizeWindow();
+                  setIsMaximized(res.maximized);
+                }}
+              >
+                {isMaximized ? <RestoreIcon size={12} /> : <Square size={12} />}
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className="titlebar-btn titlebar-close"
+            title={vdjDockActive ? 'Hide Drawer' : 'Close (Minimize to Tray)'}
+            onClick={() => window.karaokeApi.closeWindow()}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </header>
+
+      <div className={`desktop-shell ${vdjDockActive ? 'vdj-dock-mode' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="sidebar-emblem-wrap">
@@ -785,6 +911,7 @@ export const App: React.FC = () => {
               activeQueue={activeQueue}
               historyRequests={historyRequests}
               onSetStatus={(req, status) => mutateRequest(req, { status })}
+              onCallSinger={handleCallSinger}
               onDelete={handleDeleteRequest}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}
@@ -854,6 +981,7 @@ export const App: React.FC = () => {
           <span>{toast}</span>
         </div>
       ) : null}
+    </div>
     </div>
   );
 };

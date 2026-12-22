@@ -39,8 +39,151 @@ body,
     radial-gradient(ellipse 75% 45% at 70% -10%, rgba(29, 78, 216, 0.25), transparent 70%),
     radial-gradient(ellipse 50% 35% at 15% 10%, rgba(212, 175, 55, 0.1), transparent 65%);
   color: var(--text);
-  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'DM Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.queue-song,
+.stat-num,
+.kpi-chip strong,
+.brand-name {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', sans-serif !important;
+  letter-spacing: -0.02em;
+}
+
+code,
+.mono-path,
+.hotkey-kbd,
+.queue-order {
+  font-family: 'JetBrains Mono', Consolas, monospace !important;
+}
+
+/* Adaptive Material Frameless Window Chrome */
+.window-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  border: 1px solid rgba(236, 201, 104, 0.22);
+  background: var(--bg);
+}
+
+.window-frame.is-docked {
+  border: 1.5px solid rgba(236, 201, 104, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.adaptive-titlebar {
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 0 12px;
+  background: linear-gradient(90deg, rgba(10, 16, 36, 0.98), rgba(7, 11, 26, 0.98));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  user-select: none;
+}
+
+.titlebar-drag {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  -webkit-app-region: drag;
+  min-width: 0;
+}
+
+.titlebar-crest {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.45));
+}
+
+.titlebar-title {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', sans-serif;
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.titlebar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.titlebar-pill.live {
+  color: #dbeafe;
+  border-color: rgba(56, 189, 248, 0.25);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-btn {
+  height: 26px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5f5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.titlebar-dock-btn {
+  background: rgba(236, 201, 104, 0.12);
+  border-color: rgba(236, 201, 104, 0.34);
+  color: #f8e59d;
+  border-radius: 999px;
+  padding: 0 10px;
+}
+
+.titlebar-dock-btn:hover,
+.titlebar-dock-btn.active {
+  background: rgba(236, 201, 104, 0.24);
+  border-color: rgba(236, 201, 104, 0.65);
+  color: #fff;
+}
+
+.titlebar-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #fff;
 }
 
 ::-webkit-scrollbar {
@@ -71,7 +214,8 @@ body,
 .desktop-shell {
   display: grid;
   grid-template-columns: 262px 1fr;
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 

@@ -244,6 +244,114 @@ export function parseKaraokeFilename(
   };
 }
 
+const KNOWN_YT_KARAOKE_CHANNELS_RX =
+  /\b(sing\s*king|karafun|zoom\s*karaoke|sunfly|stingray|cc\s*karaoke|mr\s*entertainer|lucky\s*voice|party\s*tyme|karaoke\s*version|karaoke\s*songs|pro\s*karaoke|backing\s*tracks?|official\s*karaoke|karaoke\s*channel)\b/i;
+
+const PAREN_NOISE_RX =
+  /\b(karaoke|lyrics?|instrumental|backing\s*track|in\s+the\s+style\s+of|official|audio|video|hd|hq|4k|1080p|720p|higher\s*key|lower\s*key|male\s*key|female\s*key|key\s*[+-]?\d+|no\s+guide|with\s+vocals|guide\s+melody|piano\s*karaoke|acoustic\s*karaoke|sing\s*king|karafun|sunfly|zoom|stingray|version)\b/i;
+
+/**
+ * Cleans messy YouTube karaoke video titles (e.g.
+ * "Queen - Bohemian Rhapsody (Karaoke Version) | Sing King" or
+ * "Pink Pony Club (Karaoke with Lyrics) by Chappell Roan") into clean
+ * { artist, title } fields for the DJ queue & VirtualDJ playlist.
+ */
+export function cleanYouTubeKaraokeTitle(
+  rawTitle: string,
+  channel = ''
+): { artist: string; title: string } {
+  let working = rawTitle
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\u200b/g, '')
+    .trim();
+
+  // 1. Strip everything after pipe `|`, bullet `•`, or `//` (typically "| Sing King Karaoke", "| Lower Key", etc.)
+  working = working.split(/\s*(?:\||•|\/\/)\s*/)[0]?.trim() ?? working;
+
+  // 2. Strip leading prefixes like "Karaoke:", "Karaoke -", "Sing King -"
+  working = working.replace(/^(?:karaoke|sing\s*king|karafun)\s*[:\-–—]\s*/i, '').trim();
+
+  // 3. Remove parenthetical & bracketed karaoke noise tags while keeping legit song subtitles like "(Acoustic)" or "(Duet)"
+  working = working.replace(/\s*[\(\[【（]([^\)\]】）]*)[\)\]】）]\s*/g, (full, inner: string) => {
+    const cleanInner = inner.trim();
+    if (!cleanInner) return ' ';
+    if (PAREN_NOISE_RX.test(cleanInner)) return ' ';
+    return ` (${cleanInner}) `;
+  });
+
+  // 4. Remove trailing unparenthesized channel / karaoke noise segments after dashes
+  const rawSegments = working
+    .split(/\s+[-–—]\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const channelLower = channel.trim().toLowerCase();
+  const filteredSegments = rawSegments.filter((seg) => {
+    const lower = seg.toLowerCase();
+    if (channelLower && (lower === channelLower || channelLower.includes(lower))) {
+      return false;
+    }
+    if (
+      /^(karaoke(\s+version)?|with\s+lyrics|lyrics|instrumental|official\s+karaoke|hd|hq|4k)$/i.test(
+        seg
+      )
+    ) {
+      return false;
+    }
+    if (KNOWN_YT_KARAOKE_CHANNELS_RX.test(seg) && seg.length <= 36) {
+      return false;
+    }
+    return true;
+  });
+
+  const stripLooseNoise = (s: string): string =>
+    s
+      .replace(/\b(karaoke\s+version|karaoke\s+with\s+lyrics|with\s+lyrics|official\s+karaoke|karaoke)\b/gi, '')
+      .replace(/\(\s*\)|\[\s*\]/g, '')
+      .replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  if (filteredSegments.length >= 2) {
+    const first = stripLooseNoise(filteredSegments[0]);
+    const rest = stripLooseNoise(filteredSegments.slice(1).join(' - '));
+    // Handle "Title - Artist (Karaoke)" vs standard "Artist - Title"
+    if (first && rest) {
+      return { artist: first, title: rest };
+    }
+    const fallback = first || rest;
+    return { artist: '', title: fallback || rawTitle.trim() };
+  }
+
+  const single = stripLooseNoise(filteredSegments[0] ?? working);
+
+  // 5. Handle "Song Title by Artist" (common on YouTube karaoke uploads)
+  const byMatch = single.match(/^(.+?)\s+by\s+(.+)$/i);
+  if (byMatch) {
+    const title = stripLooseNoise(byMatch[1]);
+    const artist = stripLooseNoise(byMatch[2]);
+    if (title && artist) {
+      return { artist, title };
+    }
+  }
+
+  // 6. Handle "Artist: Song Title"
+  const colonMatch = single.match(/^([^:]{2,45}):\s+(.{2,})$/);
+  if (colonMatch) {
+    return {
+      artist: stripLooseNoise(colonMatch[1]),
+      title: stripLooseNoise(colonMatch[2]),
+    };
+  }
+
+  return {
+    artist: '',
+    title: single || rawTitle.trim(),
+  };
+}
+
 /**
  * Generates a deterministic, URL-safe short ID from normalized track attributes.
  */

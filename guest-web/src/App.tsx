@@ -13,6 +13,7 @@ import {
   Play,
   Square,
   Volume2,
+  BellRing,
 } from 'lucide-react';
 import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
@@ -37,6 +38,32 @@ type Tab = 'library' | 'new' | 'mine';
 function readPinFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   return params.get('pin')?.trim() ?? '';
+}
+
+function playStageCallChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + i * 0.11;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.24, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+  } catch {
+    // ignore autoplay restriction
+  }
 }
 
 export const App: React.FC = () => {
@@ -84,7 +111,25 @@ export const App: React.FC = () => {
     title: string;
     youtubeUrl: string;
     youtubeTitle: string;
+    isManual?: boolean;
   } | null>(null);
+
+  // Singer Turn-to-Sing Notification State
+  const [stageAlertsEnabled, setStageAlertsEnabled] = useState<boolean>(
+    () => localStorage.getItem('kd_stage_alerts') !== '0'
+  );
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
+  const [stageCallModal, setStageCallModal] = useState<{
+    mode: 'now' | 'next';
+    singerName: string;
+    songTitle: string;
+    artist: string;
+    djNote?: string;
+  } | null>(null);
+  const alertedSignatures = useRef<Set<string>>(new Set());
+  const firstRequestFetchDone = useRef(false);
 
   const [savedSingerName, setSavedSingerName] = useState(
     () => localStorage.getItem('kd_singer_name') ?? ''
@@ -133,6 +178,57 @@ export const App: React.FC = () => {
       setGig(g);
       setMyRequests(reqs);
 
+      // Fire Singer Turn-to-Sing Alerts (Now Singing / Stage Call / #1 Up Next!)
+      if (stageAlertsEnabled) {
+        for (const r of reqs) {
+          if (!r.id) continue;
+          const isNow = r.status === 'playing';
+          const isUpNext = r.status === 'approved' && r.queuePosition === 1;
+          const callSig = isNow
+            ? `now:${r.id}:${r.djNote || ''}`
+            : isUpNext
+              ? `next:${r.id}`
+              : '';
+
+          if (callSig && !alertedSignatures.current.has(callSig)) {
+            alertedSignatures.current.add(callSig);
+            // Only suppress passive "next" chime on cold page load; ALWAYS alert if currently 'playing'!
+            if (firstRequestFetchDone.current || isNow) {
+              playStageCallChime();
+              try {
+                navigator.vibrate?.([220, 90, 220, 90, 420]);
+              } catch {
+                // ignore
+              }
+              setStageCallModal({
+                mode: isNow ? 'now' : 'next',
+                singerName: r.singerName,
+                songTitle: r.songTitle,
+                artist: r.artist,
+                djNote: r.djNote,
+              });
+              if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                try {
+                  new Notification(
+                    isNow
+                      ? `🎤 IT'S YOUR TURN, ${r.singerName.toUpperCase()}!`
+                      : `⚡ GET READY, ${r.singerName} — YOU'RE UP NEXT!`,
+                    {
+                      body: `${r.songTitle}${r.artist ? ' — ' + r.artist : ''} • Head towards the Curzaoke stage!`,
+                      icon: './favicon.png',
+                      tag: callSig,
+                    }
+                  );
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+        }
+      }
+      firstRequestFetchDone.current = true;
+
       if (!g.pinRequired) {
         setPinVerified(true);
         setPinChecking(false);
@@ -165,7 +261,28 @@ export const App: React.FC = () => {
       setApiOnline(false);
       setPinChecking(false);
     }
-  }, [gigId, guestUid]);
+  }, [gigId, guestUid, stageAlertsEnabled]);
+
+  const handleEnableStageAlerts = async () => {
+    setStageAlertsEnabled(true);
+    localStorage.setItem('kd_stage_alerts', '1');
+    playStageCallChime();
+    if (typeof Notification !== 'undefined') {
+      try {
+        const perm = await Notification.requestPermission();
+        setBrowserNotifPermission(perm);
+      } catch {
+        // ignore
+      }
+    }
+    showToast('Stage alerts enabled! We’ll alert you when it’s your turn to sing.');
+  };
+
+  const handleDisableStageAlerts = () => {
+    setStageAlertsEnabled(false);
+    localStorage.setItem('kd_stage_alerts', '0');
+    showToast('Stage alerts muted.');
+  };
 
   useEffect(() => {
     refreshLiveState();
@@ -552,7 +669,14 @@ export const App: React.FC = () => {
         ) : null}
 
         {tab === 'mine' ? (
-          <MyRequests requests={myRequests} onCancel={handleCancelRequest} />
+          <MyRequests
+            requests={myRequests}
+            stageAlertsEnabled={stageAlertsEnabled}
+            browserNotifPermission={browserNotifPermission}
+            onEnableStageAlerts={handleEnableStageAlerts}
+            onDisableStageAlerts={handleDisableStageAlerts}
+            onCancel={handleCancelRequest}
+          />
         ) : null}
       </main>
 
@@ -582,6 +706,39 @@ export const App: React.FC = () => {
           </div>
           <div className="audio-progress-track">
             <div className="audio-progress-fill" style={{ width: `${previewProgress}%` }} />
+          </div>
+        </div>
+      ) : null}
+
+      {stageCallModal ? (
+        <div className="stage-call-overlay" onClick={() => setStageCallModal(null)}>
+          <div className="stage-call-card" onClick={(e) => e.stopPropagation()}>
+            <div className="stage-spotlight" aria-hidden="true" />
+            <div className="stage-call-icon">
+              <BellRing size={32} />
+            </div>
+            <div className="stage-call-kicker">
+              {stageCallModal.mode === 'now'
+                ? 'IT’S YOUR TIME TO SING!'
+                : 'GET READY — YOU’RE UP NEXT!'}
+            </div>
+            <h2 className="stage-call-singer">{stageCallModal.singerName}</h2>
+            <div className="stage-call-song">
+              <strong>{stageCallModal.songTitle}</strong>
+              {stageCallModal.artist ? <span>{stageCallModal.artist}</span> : null}
+            </div>
+            <p className="muted-text" style={{ marginBottom: 18 }}>
+              {stageCallModal.mode === 'now'
+                ? 'Head up to the Curzaoke stage right now — the mic is waiting for you!'
+                : 'You are #1 next in line! Finish your drink and get ready to take the stage.'}
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              onClick={() => setStageCallModal(null)}
+            >
+              <Mic2 size={16} /> On My Way to the Mic!
+            </button>
           </div>
         </div>
       ) : null}

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseKaraokeFilename,
+  cleanYouTubeKaraokeTitle,
   deduplicateKaraokeFiles,
   encodeCatalog,
   decodeCatalog,
@@ -172,5 +173,30 @@ test('moderation blocks severe slurs, leetspeak bypasses, and classic prank name
       inLibrary: true,
     }).allowed,
     true
+  );
+});
+
+test('cleanYouTubeKaraokeTitle strips karaoke channel clutter and parses Artist - Title cleanly', () => {
+  assert.deepEqual(
+    cleanYouTubeKaraokeTitle(
+      'Queen - Bohemian Rhapsody (Karaoke Version) | Sing King',
+      'Sing King'
+    ),
+    { artist: 'Queen', title: 'Bohemian Rhapsody' }
+  );
+  assert.deepEqual(
+    cleanYouTubeKaraokeTitle(
+      'Chappell Roan - Pink Pony Club (Karaoke with Lyrics) [Lower Key] - KaraFun',
+      'KaraFun Karaoke'
+    ),
+    { artist: 'Chappell Roan', title: 'Pink Pony Club' }
+  );
+  assert.deepEqual(
+    cleanYouTubeKaraokeTitle('Sweet Caroline (Karaoke Version) by Neil Diamond'),
+    { artist: 'Neil Diamond', title: 'Sweet Caroline' }
+  );
+  assert.deepEqual(
+    cleanYouTubeKaraokeTitle('Adele - Hello (Acoustic) (Official Karaoke Video)'),
+    { artist: 'Adele', title: 'Hello (Acoustic)' }
   );
 });

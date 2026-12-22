@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
-import { Mic2, X, Lock, Sparkles, Send } from 'lucide-react';
+import { Mic2, X, Lock, Sparkles, Send, Info } from 'lucide-react';
 import { moderateGuestSubmission, type PublicTrack } from '@karaoke-desk/shared';
 
 interface RequestModalProps {
   track: PublicTrack | null;
-  customDraft?: { artist: string; title: string; youtubeUrl: string; youtubeTitle: string } | null;
+  customDraft?: {
+    artist: string;
+    title: string;
+    youtubeUrl: string;
+    youtubeTitle: string;
+    isManual?: boolean;
+  } | null;
   pinRequired: boolean;
   acceptingRequests: boolean;
   initialSingerName: string;
@@ -131,6 +137,16 @@ export const RequestModal: React.FC<RequestModalProps> = ({
             <div className="modal-yt-ref">Linked YouTube Karaoke track attached</div>
           ) : null}
         </div>
+
+        {customDraft?.isManual ? (
+          <div className="manual-disclaimer" style={{ marginBottom: 14 }}>
+            <Info size={15} className="text-gold" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              Manual requests are not guaranteed — the DJ will try to find a karaoke version for the{' '}
+              <strong>next Curzaoke night, not tonight</strong>.
+            </div>
+          </div>
+        ) : null}
 
         {!acceptingRequests ? (
           <div className="alert-banner alert-amber">

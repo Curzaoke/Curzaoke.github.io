@@ -1,9 +1,23 @@
 import React from 'react';
-import { Clock, CheckCircle2, XCircle, Mic2, Trash2, Sparkles } from 'lucide-react';
+import {
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Mic2,
+  Trash2,
+  Sparkles,
+  Bell,
+  BellRing,
+  BellOff,
+} from 'lucide-react';
 import type { SongRequestDoc } from '@karaoke-desk/shared';
 
 interface MyRequestsProps {
   requests: SongRequestDoc[];
+  stageAlertsEnabled: boolean;
+  browserNotifPermission: NotificationPermission | 'unsupported';
+  onEnableStageAlerts: () => Promise<void>;
+  onDisableStageAlerts: () => void;
   onCancel: (requestId: string) => Promise<void>;
 }
 
@@ -44,30 +58,94 @@ const STATUS_META: Record<
   },
 };
 
-export const MyRequests: React.FC<MyRequestsProps> = ({ requests, onCancel }) => {
+export const MyRequests: React.FC<MyRequestsProps> = ({
+  requests,
+  stageAlertsEnabled,
+  browserNotifPermission,
+  onEnableStageAlerts,
+  onDisableStageAlerts,
+  onCancel,
+}) => {
+  const alertCard = (
+    <div className={`stage-alert-banner ${stageAlertsEnabled ? 'active' : ''}`}>
+      <div className="stage-alert-copy">
+        <div className="label-inline">
+          {stageAlertsEnabled ? (
+            <BellRing size={16} className="text-gold" />
+          ) : (
+            <Bell size={16} className="muted-icon" />
+          )}
+          <strong>
+            {stageAlertsEnabled ? 'Turn-to-Sing Alerts Active' : 'Get Notified When It’s Your Turn'}
+          </strong>
+        </div>
+        <div className="muted-text" style={{ margin: '3px 0 0', fontSize: '0.79rem' }}>
+          {stageAlertsEnabled
+            ? browserNotifPermission === 'granted'
+              ? 'Your phone will chime, vibrate, and pop a notification when you’re Up Next or called to the mic!'
+              : 'Keep this tab open — we’ll chime, vibrate, and flash your screen when it’s your turn to sing!'
+            : 'Turn on alerts so you never miss your slot when the DJ calls you up to the mic.'}
+        </div>
+      </div>
+      {stageAlertsEnabled ? (
+        <button
+          type="button"
+          className="btn btn-xs btn-secondary"
+          onClick={onDisableStageAlerts}
+        >
+          <BellOff size={13} /> Mute
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-xs btn-primary"
+          onClick={onEnableStageAlerts}
+        >
+          <BellRing size={13} /> Notify Me
+        </button>
+      )}
+    </div>
+  );
+
   if (requests.length === 0) {
     return (
-      <div className="empty-state">
-        <Mic2 size={36} className="muted-icon" />
-        <h3>No Requests Yet</h3>
-        <p className="muted-text">
-          Search the songbook or request a new track—your live approval status will appear right here.
-        </p>
+      <div className="stack-md">
+        {alertCard}
+        <div className="empty-state">
+          <Mic2 size={36} className="muted-icon" />
+          <h3>No Requests Yet</h3>
+          <p className="muted-text">
+            Search the songbook or request a new track—your live approval status and queue spot will
+            appear right here.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="stack-md">
+      {alertCard}
       {requests.map((req) => {
         const meta = STATUS_META[req.status] ?? STATUS_META.pending;
+        const pos = req.queuePosition;
         return (
-          <div key={req.id} className="card request-status-card">
+          <div
+            key={req.id}
+            className={`card request-status-card ${req.status === 'playing' ? 'card-playing' : ''}`}
+          >
             <div className="row-between">
-              <span className={`pill ${meta.className}`}>
-                {meta.icon}
-                {meta.label}
-              </span>
+              <div className="label-inline" style={{ flexWrap: 'wrap', gap: 6 }}>
+                <span className={`pill ${meta.className}`}>
+                  {meta.icon}
+                  {meta.label}
+                </span>
+                {req.status === 'approved' && typeof pos === 'number' && pos >= 1 ? (
+                  <span className={`queue-pos-chip ${pos === 1 ? 'up-next' : ''}`}>
+                    {pos === 1 ? '⚡ #1 UP NEXT — GET READY!' : `Queue #${pos}`}
+                  </span>
+                ) : null}
+              </div>
               {req.status === 'pending' && req.id ? (
                 <button
                   type="button"

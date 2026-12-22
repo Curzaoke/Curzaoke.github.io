@@ -152,9 +152,19 @@ export interface KaraokeDesktopApi {
   toggleVdjDockDrawer: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
   exitVdjDock: () => Promise<{ vdjDockActive: boolean; vdjDrawerOpen: boolean }>;
   updateVdjDockBadge: (badge: { pendingCount: number; queueCount: number }) => Promise<void>;
+  notifyVdjDockRequest: (payload: {
+    singerName: string;
+    songTitle: string;
+    artist?: string;
+  }) => Promise<void>;
   onVdjDockModeChanged: (
     cb: (state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }) => void
   ) => () => void;
+  minimizeWindow: () => Promise<void>;
+  toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  closeWindow: () => Promise<void>;
+  isWindowMaximized: () => Promise<{ maximized: boolean }>;
+  onWindowMaximizedChanged: (cb: (maximized: boolean) => void) => () => void;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;

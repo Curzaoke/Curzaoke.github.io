@@ -10,8 +10,9 @@ import {
   Square,
   RotateCcw,
   Film,
+  Info,
 } from 'lucide-react';
-import type { YouTubeSearchResult } from '@karaoke-desk/shared';
+import { cleanYouTubeKaraokeTitle, type YouTubeSearchResult } from '@karaoke-desk/shared';
 import { requestKaraokeSnippet, searchYouTubeKaraokeHybrid } from '../lib/api';
 
 interface MissingRequestProps {
@@ -25,6 +26,7 @@ interface MissingRequestProps {
     title: string;
     youtubeUrl: string;
     youtubeTitle: string;
+    isManual?: boolean;
   }) => void;
 }
 
@@ -147,20 +149,14 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
 
   const handleSelectYouTubeResult = (item: YouTubeSearchResult) => {
     stopPreview();
-    const cleaned = item.title
-      .replace(/\(?\b(karaoke|with lyrics|instrumental|hd|hq|official)\b\)?/gi, '')
-      .replace(/\[[^\]]*\]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const parts = cleaned.split(/\s+[-–—]\s+/);
-    const artist = parts.length >= 2 ? parts[0].trim() : '';
-    const title = parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleaned || item.title;
+    const { artist, title } = cleanYouTubeKaraokeTitle(item.title, item.channel);
 
     onPickDraft({
       artist,
-      title,
+      title: title || item.title,
       youtubeUrl: item.url,
       youtubeTitle: item.title,
+      isManual: false,
     });
   };
 
@@ -173,6 +169,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
       title: manualTitle.trim(),
       youtubeUrl: manualUrl.trim(),
       youtubeTitle: '',
+      isManual: true,
     });
   };
 
@@ -383,6 +380,16 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
           <div className="card-title-icon">
             <Sparkles size={18} className="text-amber" />
             <h2>Manual Song Request</h2>
+          </div>
+        </div>
+
+        <div className="manual-disclaimer">
+          <Info size={16} className="text-gold" style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>Future Curzaoke Request Notice:</strong> The DJ will do their best to hunt down
+            a clean karaoke track for your request, but there&apos;s{' '}
+            <strong>no guarantee</strong> — and manual requests are sourced for the{' '}
+            <strong>next Curzaoke night, not tonight&apos;s show</strong>.
           </div>
         </div>
 

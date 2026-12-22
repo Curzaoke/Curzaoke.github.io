@@ -945,12 +945,36 @@ export default {
             return jsonResponse({ error: 'Missing guestUid' }, 400);
           }
 
-          const rows = await env.DB.prepare(
-            `SELECT * FROM requests WHERE gig_id = ? AND guest_uid = ? ORDER BY created_at DESC LIMIT 50`
-          )
-            .bind(gigId, guestUid)
-            .all<RequestRow>();
-          return jsonResponse({ requests: (rows.results ?? []).map(toRequestDoc) });
+          const [rows, queueRows] = await Promise.all([
+            env.DB.prepare(
+              `SELECT * FROM requests WHERE gig_id = ? AND guest_uid = ? ORDER BY created_at DESC LIMIT 50`
+            )
+              .bind(gigId, guestUid)
+              .all<RequestRow>(),
+            env.DB.prepare(
+              `SELECT id, status FROM requests
+               WHERE gig_id = ? AND status IN ('playing', 'approved')
+               ORDER BY CASE WHEN status = 'playing' THEN 0 ELSE 1 END, created_at ASC`
+            )
+              .bind(gigId)
+              .all<{ id: string; status: string }>(),
+          ]);
+
+          const posById = new Map<string, number>();
+          let nextApprovedPos = 1;
+          for (const q of queueRows.results ?? []) {
+            if (q.status === 'playing') {
+              posById.set(q.id, 0);
+            } else {
+              posById.set(q.id, nextApprovedPos++);
+            }
+          }
+
+          const requests = (rows.results ?? []).map((row) => ({
+            ...toRequestDoc(row),
+            queuePosition: posById.has(row.id) ? posById.get(row.id)! : null,
+          }));
+          return jsonResponse({ requests });
         }
 
         if (request.method === 'POST') {

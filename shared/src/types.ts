@@ -97,6 +97,8 @@ export interface SongRequestDoc {
   pin: string;
   status: RequestStatus;
   djNote: string;
+  /** 0 = Now Singing, 1 = Up Next, 2+ = position in approved queue; null if not queued. */
+  queuePosition?: number | null;
   createdAt: number;
   updatedAt: number;
 }
