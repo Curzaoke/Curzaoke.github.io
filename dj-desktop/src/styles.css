@@ -1399,11 +1399,11 @@ code,
   transition: width 0.2s linear;
 }
 
-/* Authentic Curzaoke Vector Crest + Liar Script Sidebar Wordmark */
+/* Prominent Glossy 3D Curzaoke Crest + Liar Script Sidebar Wordmark */
 .sidebar-emblem-wrap {
   position: relative;
-  width: 56px;
-  height: 46px;
+  width: 66px;
+  height: 66px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -1411,25 +1411,25 @@ code,
 
 .sidebar-emblem-glow {
   position: absolute;
-  inset: -4px;
+  inset: -5px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.5), rgba(236, 201, 104, 0.2), transparent 72%);
-  filter: blur(8px);
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.58), rgba(236, 201, 104, 0.2), transparent 72%);
+  filter: blur(10px);
 }
 
 .sidebar-emblem-svg {
   position: relative;
   z-index: 1;
-  width: 54px;
-  height: 44px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
-  filter: drop-shadow(0 0 10px rgba(96, 165, 250, 0.45));
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(59, 130, 246, 0.5));
 }
 
 .brand-script-name {
   font-family: 'Liar Script', 'Outfit', cursive, sans-serif;
-  font-size: 2rem;
-  line-height: 0.95;
+  font-size: 2.3rem;
+  line-height: 0.92;
   background: linear-gradient(180deg, #ffffff 10%, #f8e59d 62%, #d4a62e 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1438,7 +1438,7 @@ code,
 
 .brand-script-tag {
   font-family: 'Liar Script', 'Inter', cursive, sans-serif;
-  font-size: 0.96rem;
+  font-size: 1.05rem;
   color: #dbeafe;
   margin-top: -3px;
 }
@@ -1592,21 +1592,22 @@ code,
 }
 
 .desktop-shell.vdj-dock-mode .sidebar-emblem-wrap {
-  width: 36px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
 }
 
 .desktop-shell.vdj-dock-mode .sidebar-emblem-svg {
-  width: 34px;
-  height: 28px;
+  width: 42px;
+  height: 42px;
 }
 
 .desktop-shell.vdj-dock-mode .brand-script-name {
-  font-size: 1.45rem;
+  font-size: 1.7rem;
 }
 
 .desktop-shell.vdj-dock-mode .brand-script-tag {
-  display: none;
+  display: block;
+  font-size: 0.85rem;
 }
 
 .desktop-shell.vdj-dock-mode .sidebar-nav {

@@ -66,6 +66,8 @@ export interface GigPublicDoc {
   relayOnline: boolean;
   catalogUpdatedAt: string;
   updatedAt: number;
+  nowSinging?: { singerName: string; songTitle: string; artist: string } | null;
+  queueCount?: number;
 }
 
 /**

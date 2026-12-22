@@ -14,9 +14,12 @@ import {
   Square,
   Volume2,
   BellRing,
+  Dices,
+  ArrowLeft,
 } from 'lucide-react';
 import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
+import { matchTracksForCategory, SONG_CATEGORIES } from './lib/categories';
 import {
   cancelPendingRequest,
   fetchAdFreePreview,
@@ -76,9 +79,12 @@ export const App: React.FC = () => {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
 
-  // Search state
+  // Search & Category Browse state
   const [query, setQuery] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(50);
+  const [rouletteTrack, setRouletteTrack] = useState<PublicTrack | null>(null);
+  const [spinningRoulette, setSpinningRoulette] = useState(false);
 
   // Live gig & guest requests
   const [gig, setGig] = useState<GigPublicDoc | null>(null);
@@ -353,11 +359,47 @@ export const App: React.FC = () => {
     }
   };
 
-  const searchIndex = useMemo(() => buildSearchIndex(tracks), [tracks]);
+  const categoryTracks = useMemo(
+    () => (selectedCategoryId ? matchTracksForCategory(tracks, selectedCategoryId) : tracks),
+    [tracks, selectedCategoryId]
+  );
+  const searchIndex = useMemo(() => buildSearchIndex(categoryTracks), [categoryTracks]);
   const filteredTracks = useMemo(
     () => searchTracks(searchIndex, query, visibleCount),
     [searchIndex, query, visibleCount]
   );
+
+  const selectedCategory = useMemo(
+    () => SONG_CATEGORIES.find((c) => c.id === selectedCategoryId) ?? null,
+    [selectedCategoryId]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of SONG_CATEGORIES) {
+      counts[c.id] = matchTracksForCategory(tracks, c.id).length;
+    }
+    return counts;
+  }, [tracks]);
+
+  const handleSpinRoulette = () => {
+    const pool = categoryTracks.length > 0 ? categoryTracks : tracks;
+    if (pool.length === 0) {
+      setTab('new');
+      return;
+    }
+    setSpinningRoulette(true);
+    let ticks = 0;
+    const iv = window.setInterval(() => {
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      setRouletteTrack(pick);
+      ticks += 1;
+      if (ticks >= 9) {
+        window.clearInterval(iv);
+        setSpinningRoulette(false);
+      }
+    }, 85);
+  };
 
   const acceptingRequests = gig?.acceptingRequests ?? true;
   const pinRequired = gig?.pinRequired ?? false;
@@ -463,17 +505,17 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <header className="hero-header">
+      <header className="hero-header hero-centered">
         <div className="stage-spotlight" aria-hidden="true" />
-        <div className="hero-inner">
+        <div className="hero-inner hero-inner-centered">
           <CurzaokeMark
-            size="md"
+            size="lg"
             subtitle={gig?.venueName ? gig.venueName : 'THE CURZAOKE COLLECTION'}
           />
 
-          <div className="hero-meta-bar">
+          <div className="hero-meta-bar hero-meta-centered">
             <div className="hero-stat">
-              <Mic2 size={13} className="text-gold" />
+              <Mic2 size={14} className="text-gold" />
               <span>
                 <strong>{tracks.length.toLocaleString()}</strong> songs ready to sing
               </span>
@@ -491,10 +533,36 @@ export const App: React.FC = () => {
               </span>
             )}
           </div>
+
+          {gig && (gig.nowSinging || (gig.queueCount ?? 0) > 0) ? (
+            <div className="live-stage-ticker">
+              <span className="eq-bars text-gold" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              <div className="live-ticker-text">
+                {gig.nowSinging ? (
+                  <>
+                    <strong>On Stage:</strong> {gig.nowSinging.singerName} —{' '}
+                    {gig.nowSinging.songTitle}
+                  </>
+                ) : (
+                  <>
+                    <strong>Live Queue:</strong> {gig.queueCount} singer
+                    {gig.queueCount === 1 ? '' : 's'} lined up
+                  </>
+                )}
+              </div>
+              {gig.nowSinging && (gig.queueCount ?? 0) > 1 ? (
+                <span className="ticker-count">{gig.queueCount} queued</span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </header>
 
-      <nav className="tab-bar" aria-label="Primary">
+      <nav className="tab-bar tab-bar-touch" aria-label="Primary">
         <button
           type="button"
           className={`tab-btn ${tab === 'library' ? 'active' : ''}`}
@@ -502,7 +570,7 @@ export const App: React.FC = () => {
             setTab('library');
           }}
         >
-          <Search size={15} /> Songbook
+          <Search size={17} /> Songbook
         </button>
         <button
           type="button"
@@ -512,7 +580,7 @@ export const App: React.FC = () => {
             setTab('new');
           }}
         >
-          <Sparkles size={15} /> Request New
+          <Sparkles size={17} /> Find Any Song
         </button>
         <button
           type="button"
@@ -522,7 +590,7 @@ export const App: React.FC = () => {
             setTab('mine');
           }}
         >
-          <ListMusic size={15} /> My Queue
+          <ListMusic size={17} /> My Queue
           {activePendingOrApproved > 0 ? (
             <span className="badge">{activePendingOrApproved}</span>
           ) : null}
@@ -532,11 +600,15 @@ export const App: React.FC = () => {
       <main className="main-content view-transition" key={tab}>
         {tab === 'library' ? (
           <div className="stack-md">
-            <div className="search-box search-box-lg">
-              <Search size={18} className="search-icon" />
+            <div className="search-box search-box-lg search-box-touch">
+              <Search size={20} className="search-icon" />
               <input
                 type="search"
-                placeholder="Search artist or song title…"
+                placeholder={
+                  selectedCategory
+                    ? `Search inside ${selectedCategory.label}…`
+                    : 'Type a song or artist to sing…'
+                }
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -550,10 +622,121 @@ export const App: React.FC = () => {
                   onClick={() => setQuery('')}
                   aria-label="Clear search"
                 >
-                  <X size={15} />
+                  <X size={16} />
                 </button>
               ) : null}
             </div>
+
+            {/* Fun Pub Roulette + Visual Category Image Buttons */}
+            {!query && !selectedCategory ? (
+              <>
+                <button
+                  type="button"
+                  className="roulette-cta"
+                  onClick={handleSpinRoulette}
+                  disabled={spinningRoulette || tracks.length === 0}
+                >
+                  <span className="roulette-icon-ring">
+                    <Dices size={22} className={spinningRoulette ? 'spin' : ''} />
+                  </span>
+                  <div className="roulette-copy">
+                    <strong>Can&apos;t Decide? Spin Me a Song!</strong>
+                    <span>Tap for an instant crowd-pleaser from the Curzaoke book</span>
+                  </div>
+                  <ArrowRight size={18} className="text-gold" />
+                </button>
+
+                {rouletteTrack ? (
+                  <div className={`roulette-result ${spinningRoulette ? 'spinning' : ''}`}>
+                    <div className="roulette-result-kicker">
+                      🎲 {spinningRoulette ? 'Spinning the Songbook…' : 'Your Destiny Track!'}
+                    </div>
+                    <div className="roulette-result-song">{rouletteTrack.title}</div>
+                    <div className="roulette-result-artist">{rouletteTrack.artist}</div>
+                    {!spinningRoulette ? (
+                      <div className="roulette-result-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={handleSpinRoulette}
+                        >
+                          <Dices size={14} /> Spin Again
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleToggleSongbookPreview(rouletteTrack)}
+                        >
+                          <Play size={14} /> Hear It
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={!acceptingRequests}
+                          onClick={() => {
+                            setCustomDraft(null);
+                            setSelectedTrack(rouletteTrack);
+                          }}
+                        >
+                          Sing This!
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="section-label-row">
+                  <span>Browse by Vibe</span>
+                  <span className="muted-xs">Tap a card to explore</span>
+                </div>
+
+                <div className="category-grid">
+                  {SONG_CATEGORIES.map((cat) => {
+                    const count = categoryCounts[cat.id] ?? 0;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        className="category-card"
+                        onClick={() => {
+                          setSelectedCategoryId(cat.id);
+                          setVisibleCount(60);
+                        }}
+                      >
+                        <img src={cat.image} alt="" className="category-bg" loading="lazy" />
+                        <div className="category-scrim" />
+                        <div className="category-content">
+                          <div className="category-title">{cat.label}</div>
+                          <div className="category-sub">{cat.tagline}</div>
+                          {count > 0 ? (
+                            <span className="category-count">{count} in book</span>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : null}
+
+            {selectedCategory ? (
+              <div className="active-category-bar">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setSelectedCategoryId(null);
+                    setQuery('');
+                  }}
+                >
+                  <ArrowLeft size={15} /> All Vibes
+                </button>
+                <div className="active-category-title">
+                  <strong>{selectedCategory.label}</strong>
+                  <span>{selectedCategory.tagline}</span>
+                </div>
+              </div>
+            ) : null}
 
             {catalogLoading ? (
               <div className="empty-state">Loading the Curzaoke Collection…</div>
@@ -562,17 +745,41 @@ export const App: React.FC = () => {
             ) : filteredTracks.length === 0 ? (
               <div className="empty-state">
                 <Sparkles size={34} className="text-gold" />
-                <h3>Not in the songbook yet!</h3>
+                <h3>
+                  {selectedCategory
+                    ? `No ${selectedCategory.label} in the book yet!`
+                    : 'Not in the songbook yet!'}
+                </h3>
                 <p className="muted-text">
-                  No match for &ldquo;{query}&rdquo;. Search &amp; preview any track ad-free and
-                  send it straight to the DJ!
+                  {query
+                    ? `No match for “${query}”. Tap below to find it on YouTube and send it straight to the DJ!`
+                    : 'Tap any crowd favorite below to find & request it straight to the booth!'}
                 </p>
+
+                {selectedCategory ? (
+                  <div className="idea-chips">
+                    {selectedCategory.crowdIdeas.map((idea) => (
+                      <button
+                        key={idea.title}
+                        type="button"
+                        className="idea-chip"
+                        onClick={() => {
+                          setQuery(`${idea.artist} ${idea.title}`);
+                          setTab('new');
+                        }}
+                      >
+                        🎤 {idea.title} — <span>{idea.artist}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={() => setTab('new')}
                 >
-                  <Sparkles size={15} /> Find &ldquo;{query}&rdquo;
+                  <Sparkles size={15} /> {query ? `Find “${query}”` : 'Find Any Song'}
                 </button>
               </div>
             ) : (
@@ -581,7 +788,11 @@ export const App: React.FC = () => {
                   <span>
                     {query
                       ? `${filteredTracks.length} match${filteredTracks.length === 1 ? '' : 'es'}`
-                      : `${tracks.length.toLocaleString()} songs in collection`}
+                      : selectedCategory
+                        ? `${categoryTracks.length} ${selectedCategory.label} track${
+                            categoryTracks.length === 1 ? '' : 's'
+                          }`
+                        : `${tracks.length.toLocaleString()} songs in collection`}
                   </span>
                   <button
                     type="button"
@@ -599,22 +810,22 @@ export const App: React.FC = () => {
                     return (
                       <div
                         key={track.id}
-                        className={`track-row ${isPlaying ? 'track-row-playing' : ''}`}
+                        className={`track-row track-row-touch ${isPlaying ? 'track-row-playing' : ''}`}
                       >
                         <button
                           type="button"
-                          className={`play-circle ${isPlaying ? 'playing' : ''}`}
+                          className={`play-circle play-circle-lg ${isPlaying ? 'playing' : ''}`}
                           onClick={() => handleToggleSongbookPreview(track)}
                           disabled={isLoading}
                           aria-label={isPlaying ? 'Stop preview' : 'Play 30s ad-free preview'}
-                          title="30s ad-free preview"
+                          title="Instant 30s ad-free preview"
                         >
                           {isLoading ? (
-                            <Loader2 size={14} className="spin" />
+                            <Loader2 size={16} className="spin" />
                           ) : isPlaying ? (
-                            <Square size={12} fill="currentColor" />
+                            <Square size={14} fill="currentColor" />
                           ) : (
-                            <Play size={13} fill="currentColor" style={{ marginLeft: 2 }} />
+                            <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />
                           )}
                         </button>
                         <div className="track-info">
@@ -626,21 +837,45 @@ export const App: React.FC = () => {
                         </div>
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary"
+                          className="btn btn-primary btn-sing-touch"
                           onClick={() => {
                             setCustomDraft(null);
                             setSelectedTrack(track);
                           }}
                           disabled={!acceptingRequests}
                         >
-                          Sing
+                          Sing!
                         </button>
                       </div>
                     );
                   })}
                 </div>
 
-                {filteredTracks.length >= visibleCount && tracks.length > visibleCount ? (
+                {selectedCategory && selectedCategory.crowdIdeas.length > 0 ? (
+                  <div className="card stack-md" style={{ marginTop: 6 }}>
+                    <div className="muted-text" style={{ margin: 0 }}>
+                      Want more <strong>{selectedCategory.label}</strong>? Tap a crowd-pleaser to
+                      request it:
+                    </div>
+                    <div className="idea-chips">
+                      {selectedCategory.crowdIdeas.map((idea) => (
+                        <button
+                          key={idea.title}
+                          type="button"
+                          className="idea-chip"
+                          onClick={() => {
+                            setQuery(`${idea.artist} ${idea.title}`);
+                            setTab('new');
+                          }}
+                        >
+                          ✨ {idea.title} — <span>{idea.artist}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {filteredTracks.length >= visibleCount && categoryTracks.length > visibleCount ? (
                   <button
                     type="button"
                     className="btn btn-secondary btn-full"

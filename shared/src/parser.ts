@@ -134,7 +134,13 @@ export function parseKaraokeFilename(
   baseName: string,
   parentFolderName = ''
 ): ParsedTrackMeta {
-  const { cleaned, brand: tagBrand } = extractTrailingTags(baseName);
+  const { cleaned: rawCleaned, brand: tagBrand } = extractTrailingTags(baseName);
+  // Also repair any previously-downloaded files containing leftover "(Karaoke Version)" fragments like "Version) On Screen"
+  const cleaned = rawCleaned
+    .replace(/\bversion\)\s*(?:lyrics\s*)?(?:on\s*screen)?/gi, '')
+    .replace(/\(\s*\)|\[\s*\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   let discId = '';
   let brand = tagBrand;
 

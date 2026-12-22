@@ -507,8 +507,35 @@ export default {
 
       if (path === '/api/gig') {
         if (request.method === 'GET') {
-          const row = await ensureGigRow(env.DB, gigId);
-          return jsonResponse({ gig: toPublicGig(row) });
+          const [row, stageRow, countRow] = await Promise.all([
+            ensureGigRow(env.DB, gigId),
+            env.DB.prepare(
+              `SELECT singer_name, song_title, artist FROM requests
+               WHERE gig_id = ? AND status = 'playing'
+               ORDER BY updated_at DESC LIMIT 1`
+            )
+              .bind(gigId)
+              .first<{ singer_name: string; song_title: string; artist: string }>(),
+            env.DB.prepare(
+              `SELECT COUNT(*) as c FROM requests WHERE gig_id = ? AND status IN ('approved', 'playing')`
+            )
+              .bind(gigId)
+              .first<{ c: number }>(),
+          ]);
+
+          return jsonResponse({
+            gig: {
+              ...toPublicGig(row),
+              nowSinging: stageRow
+                ? {
+                    singerName: stageRow.singer_name,
+                    songTitle: stageRow.song_title,
+                    artist: stageRow.artist,
+                  }
+                : null,
+              queueCount: Number(countRow?.c ?? 0),
+            },
+          });
         }
 
         if (request.method === 'PUT') {

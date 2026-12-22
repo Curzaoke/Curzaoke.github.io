@@ -19,7 +19,7 @@ export const CurzaokeMark: React.FC<CurzaokeMarkProps> = ({
     <div className={`curzaoke-mark curzaoke-mark-${size}`}>
       <div className="curzaoke-emblem-wrap">
         <div className="curzaoke-emblem-glow" aria-hidden="true" />
-        <img src="./Curzaoke.svg" alt="Curzaoke emblem" className="curzaoke-emblem-svg" />
+        <img src="./curzaoke-pick.png" alt="Curzaoke emblem" className="curzaoke-emblem-svg" />
       </div>
       <div className="curzaoke-wordmark-wrap">
         <div className="curzaoke-script-title">Curzaoke</div>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox,
   ListMusic,
+  Search,
   FolderSearch,
   QrCode,
   Settings as SettingsIcon,
@@ -31,12 +32,13 @@ import type { DjSettings, ResolvedRequest, YtDlpStatus } from './types';
 import { playNewRequestChime } from './lib/sound';
 import { InboxPage } from './pages/InboxPage';
 import { QueuePage } from './pages/QueuePage';
+import { DjSearchPage } from './pages/DjSearchPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { QrPage } from './pages/QrPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourcingDrawer } from './components/SourcingDrawer';
 
-type NavTab = 'inbox' | 'queue' | 'library' | 'qr' | 'settings';
+type NavTab = 'inbox' | 'queue' | 'search' | 'library' | 'qr' | 'settings';
 
 export const App: React.FC = () => {
   const [nav, setNav] = useState<NavTab>('inbox');
@@ -313,6 +315,29 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
   }, [pendingRequests.length, activeQueue.length]);
+
+  // Adapt the Docked Drawer height automatically to match active content (compact for 0-2 requests!)
+  useEffect(() => {
+    if (!vdjDockActive) return;
+    let targetHeight = 620;
+    if (sourcingRequestId) {
+      targetHeight = 760;
+    } else if (nav === 'inbox') {
+      if (pendingRequests.length === 0) targetHeight = 380;
+      else if (pendingRequests.length === 1) targetHeight = 460;
+      else if (pendingRequests.length === 2) targetHeight = 610;
+      else targetHeight = 760;
+    } else if (nav === 'queue') {
+      if (activeQueue.length === 0) targetHeight = 380;
+      else if (activeQueue.length <= 2) targetHeight = 490;
+      else targetHeight = 740;
+    } else if (nav === 'search') {
+      targetHeight = 680;
+    } else {
+      targetHeight = 720;
+    }
+    window.karaokeApi.setDockContentHeight(targetHeight).catch(() => {});
+  }, [vdjDockActive, nav, pendingRequests.length, activeQueue.length, sourcingRequestId]);
 
   const handleSyncVdjPlaylist = async () => {
     const readyItems = activeQueue
@@ -609,6 +634,79 @@ export const App: React.FC = () => {
     notify(`Sent live Stage Call alert to ${req.singerName}'s phone!`);
   };
 
+  const handleDjSearchDownloadComplete = async (meta: {
+    artist: string;
+    title: string;
+    filePath: string;
+    youtubeUrl: string;
+    singerName?: string;
+  }) => {
+    const ext = meta.filePath.slice(meta.filePath.lastIndexOf('.')).toLowerCase();
+    const newTrack: LocalTrack = {
+      id: makeTrackId(meta.artist || 'Karaoke', meta.title, '', meta.filePath),
+      artist: meta.artist || 'Unknown Artist',
+      title: meta.title,
+      brand: 'Sourced',
+      discId: '',
+      format: extensionToFormat(ext),
+      filePath: meta.filePath,
+      fileSizeBytes: 0,
+      modifiedAt: Date.now(),
+    };
+    const updatedIdx = await window.karaokeApi.addSourcedTrack(newTrack);
+    setTracks(updatedIdx.tracks);
+
+    if (meta.singerName) {
+      const localReq: SongRequestDoc & { id: string } = {
+        id: `dj_walkup_${Date.now()}`,
+        guestUid: 'dj_booth',
+        singerName: meta.singerName,
+        songTitle: meta.title,
+        artist: meta.artist,
+        trackId: newTrack.id,
+        brand: 'Sourced',
+        inLibrary: true,
+        youtubeUrl: meta.youtubeUrl,
+        youtubeTitle: '',
+        notes: 'Added by DJ',
+        pin: '',
+        status: 'approved',
+        djNote: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      setSourcedFileByReq((prev) => ({ ...prev, [localReq.id]: meta.filePath }));
+      setLocalTestRequests((prev) => [...prev, localReq]);
+      notify(`Saved "${meta.title}" & queued for ${meta.singerName}!`);
+    } else {
+      notify(`Saved "${meta.title}" straight into your VirtualDJ folder!`);
+    }
+  };
+
+  const handleAddLocalToQueue = async (track: LocalTrack, singerName: string) => {
+    const localReq: SongRequestDoc & { id: string } = {
+      id: `dj_walkup_${Date.now()}`,
+      guestUid: 'dj_booth',
+      singerName,
+      songTitle: track.title,
+      artist: track.artist,
+      trackId: track.id,
+      brand: track.brand,
+      inLibrary: true,
+      youtubeUrl: '',
+      youtubeTitle: '',
+      notes: 'Walk-up added by DJ',
+      pin: '',
+      status: 'approved',
+      djNote: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setSourcedFileByReq((prev) => ({ ...prev, [localReq.id]: track.filePath }));
+    setLocalTestRequests((prev) => [...prev, localReq]);
+    notify(`Queued "${track.title}" for ${singerName}!`);
+  };
+
   if (!settings) {
     return <div className="boot-screen">Loading Curzaoke Collection…</div>;
   }
@@ -617,16 +715,21 @@ export const App: React.FC = () => {
     <div className={`window-frame ${vdjDockActive ? 'is-docked' : ''}`}>
       <header className="adaptive-titlebar">
         <div className="titlebar-drag">
-          <img src="./Curzaoke.svg" alt="" className="titlebar-crest" />
-          <span className="titlebar-title">Curzaoke Collection</span>
-          <span className={`titlebar-pill ${cloudConnected ? 'live' : ''}`}>
-            <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
-            {vdjDockActive
-              ? 'VDJ Dock • Always On Top'
-              : cloudConnected
-                ? 'Booth Live'
-                : 'Offline'}
+          <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
+          <span className="titlebar-title">
+            {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}
           </span>
+          {!vdjDockActive ? (
+            <span className={`titlebar-pill ${cloudConnected ? 'live' : ''}`}>
+              <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
+              {cloudConnected ? 'Booth Live' : 'Offline'}
+            </span>
+          ) : (
+            <span
+              className={`status-dot ${cloudConnected ? 'online' : ''}`}
+              title={cloudConnected ? 'Cloud Booth Live' : 'Offline'}
+            />
+          )}
         </div>
 
         <div className="titlebar-controls">
@@ -697,32 +800,12 @@ export const App: React.FC = () => {
         <div className="sidebar-brand">
           <div className="sidebar-emblem-wrap">
             <div className="sidebar-emblem-glow" aria-hidden="true" />
-            <img src="./Curzaoke.svg" alt="Curzaoke" className="sidebar-emblem-svg" />
+            <img src="./curzaoke-pick.png" alt="Curzaoke" className="sidebar-emblem-svg" />
           </div>
           <div>
             <div className="brand-script-name">Curzaoke</div>
             <div className="brand-script-tag">everybody&apos;s a star</div>
           </div>
-          {vdjDockActive ? (
-            <div className="dock-header-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                title="Collapse into Floating Gold Pill (Ctrl+Shift+K)"
-                onClick={() => window.karaokeApi.toggleVdjDockDrawer()}
-              >
-                <Minimize2 size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Exit VirtualDJ Dock Mode (Full Window)"
-                onClick={() => window.karaokeApi.exitVdjDock()}
-              >
-                <Maximize2 size={14} />
-              </button>
-            </div>
-          ) : null}
         </div>
 
         <nav className="sidebar-nav">
@@ -730,6 +813,7 @@ export const App: React.FC = () => {
             type="button"
             className={`nav-item ${nav === 'inbox' ? 'active' : ''}`}
             onClick={() => setNav('inbox')}
+            title="Requests Inbox"
           >
             <Inbox size={17} />
             <span>Requests Inbox</span>
@@ -742,6 +826,7 @@ export const App: React.FC = () => {
             type="button"
             className={`nav-item ${nav === 'queue' ? 'active' : ''}`}
             onClick={() => setNav('queue')}
+            title="Approved Queue"
           >
             <ListMusic size={17} />
             <span>Approved Queue</span>
@@ -752,8 +837,19 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            className={`nav-item ${nav === 'search' ? 'active' : ''}`}
+            onClick={() => setNav('search')}
+            title="Find Songs (Library + YouTube)"
+          >
+            <Search size={17} />
+            <span>Find Songs</span>
+          </button>
+
+          <button
+            type="button"
             className={`nav-item ${nav === 'library' ? 'active' : ''}`}
             onClick={() => setNav('library')}
+            title="Library & Folder Scan"
           >
             <FolderSearch size={17} />
             <span>Library &amp; Scan</span>
@@ -763,6 +859,7 @@ export const App: React.FC = () => {
             type="button"
             className={`nav-item ${nav === 'qr' ? 'active' : ''}`}
             onClick={() => setNav('qr')}
+            title="QR & Gig Controls"
           >
             <QrCode size={17} />
             <span>QR &amp; Gig Controls</span>
@@ -772,6 +869,7 @@ export const App: React.FC = () => {
             type="button"
             className={`nav-item ${nav === 'settings' ? 'active' : ''}`}
             onClick={() => setNav('settings')}
+            title="Settings"
           >
             <SettingsIcon size={17} />
             <span>Settings</span>
@@ -917,6 +1015,16 @@ export const App: React.FC = () => {
               onSyncVdjPlaylist={handleSyncVdjPlaylist}
               onSendToVdj={handleSendToVdj}
               onLaunchSimulator={handleLaunchVdjSimulator}
+              onNotify={notify}
+            />
+          ) : null}
+
+          {nav === 'search' ? (
+            <DjSearchPage
+              tracks={tracks}
+              hasCommandTemplate={Boolean(settings.sourcingCommandTemplate.trim())}
+              onDownloadComplete={handleDjSearchDownloadComplete}
+              onAddLocalToQueue={handleAddLocalToQueue}
               onNotify={notify}
             />
           ) : null}

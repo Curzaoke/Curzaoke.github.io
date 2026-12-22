@@ -11,9 +11,14 @@ import {
   RotateCcw,
   Film,
   Info,
+  Volume2,
 } from 'lucide-react';
 import { cleanYouTubeKaraokeTitle, type YouTubeSearchResult } from '@karaoke-desk/shared';
-import { requestKaraokeSnippet, searchYouTubeKaraokeHybrid } from '../lib/api';
+import {
+  fetchAdFreePreview,
+  requestKaraokeSnippet,
+  searchYouTubeKaraokeHybrid,
+} from '../lib/api';
 
 interface MissingRequestProps {
   gigId: string;
@@ -43,7 +48,13 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   const [searchError, setSearchError] = useState('');
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
 
-  // TubeChop-style 20s ad-free karaoke video snippet player state
+  // Instant local browser audio preview (<0.3s, zero laptop wait, zero ads!)
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioPlayingId, setAudioPlayingId] = useState<string | null>(null);
+  const [audioLoadingId, setAudioLoadingId] = useState<string | null>(null);
+  const [audioProgress, setAudioProgress] = useState(0);
+
+  // Optional 20s karaoke lyrics video snippet from DJ booth
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [snippetUrl, setSnippetUrl] = useState<string | null>(null);
@@ -62,6 +73,14 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   const [manualUrl, setManualUrl] = useState('');
 
   const stopPreview = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+    }
+    setAudioPlayingId(null);
+    setAudioLoadingId(null);
+    setAudioProgress(0);
+
     if (videoRef.current) {
       videoRef.current.pause();
       videoRef.current.removeAttribute('src');
@@ -107,6 +126,44 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
       setSearchError(err instanceof Error ? err.message : 'Search failed.');
     } finally {
       setSearching(false);
+    }
+  };
+
+  const handleInstantAudioPreview = async (item: YouTubeSearchResult) => {
+    setPreviewNotice('');
+    if (audioPlayingId === item.videoId) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    setAudioLoadingId(item.videoId);
+    try {
+      const cleaned = cleanYouTubeKaraokeTitle(item.title, item.channel);
+      const q = `${cleaned.artist} ${cleaned.title}`.trim() || item.title;
+      const res = await fetchAdFreePreview(gigId, q);
+      if (!res.previewUrl) {
+        // Auto-fallback to 20s video clip if no audio sample exists
+        setAudioLoadingId(null);
+        handleToggleKaraokeClip(item);
+        return;
+      }
+      const audio = new Audio(res.previewUrl);
+      audioRef.current = audio;
+      audio.ontimeupdate = () => {
+        if (audio.duration > 0) {
+          setAudioProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+        }
+      };
+      audio.onended = () => {
+        setAudioPlayingId(null);
+        setAudioProgress(0);
+      };
+      await audio.play();
+      setAudioPlayingId(item.videoId);
+    } catch {
+      setPreviewNotice('Could not play audio preview — tap Video Clip or Request!');
+    } finally {
+      setAudioLoadingId(null);
     }
   };
 
@@ -192,9 +249,9 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
         </div>
 
         <p className="muted-text">
-          Search for any karaoke track not yet in the collection. Tap <strong>20s Clip</strong> to
-          watch an <strong>ad-free 20-second snippet</strong> of the actual karaoke video, then tap{' '}
-          <strong>Request</strong> to send it straight to the DJ booth!
+          Can&apos;t find your tune in the songbook? Search any karaoke track below. Tap{' '}
+          <strong>Play</strong> for an instant ad-free song check (or <strong>Video</strong> to see
+          the karaoke lyrics!), then tap <strong>Sing This!</strong>
         </p>
 
         <form onSubmit={handleSearch} className="inline-search">
@@ -223,11 +280,14 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
         {results.length > 0 ? (
           <div className="yt-results">
             {results.map((item) => {
+              const cleaned = cleanYouTubeKaraokeTitle(item.title, item.channel);
+              const isAudioPlaying = audioPlayingId === item.videoId;
+              const isAudioLoading = audioLoadingId === item.videoId;
               const isPlaying = playingVideoId === item.videoId;
               const isLoadingPreview = loadingPreviewId === item.videoId;
               return (
                 <div key={item.videoId} className="yt-card-wrap">
-                  <div className="yt-card">
+                  <div className="yt-card yt-card-touch">
                     {item.thumbnail ? (
                       <img src={item.thumbnail} alt="" className="yt-thumb" loading="lazy" />
                     ) : (
@@ -236,54 +296,79 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                       </div>
                     )}
                     <div className="yt-info">
-                      <div className="yt-title">{item.title}</div>
+                      <div className="yt-title">{cleaned.title || item.title}</div>
                       <div className="yt-meta">
-                        <span>{item.channel}</span>
+                        <span>{cleaned.artist || item.channel}</span>
                         {item.duration ? <span>• {item.duration}</span> : null}
                       </div>
                     </div>
-                    <div className="yt-btn-group">
-                      <button
-                        type="button"
-                        className={`btn btn-xs ${isPlaying ? 'btn-secondary' : 'btn-ghost'}`}
-                        onClick={() => handleToggleKaraokeClip(item)}
-                        disabled={isLoadingPreview}
-                        title="Watch 20-second ad-free karaoke video snippet"
-                      >
-                        {isLoadingPreview ? (
-                          <Loader2 size={12} className="spin" />
-                        ) : isPlaying ? (
-                          <Square size={12} />
-                        ) : (
-                          <Play size={12} />
-                        )}
-                        {isLoadingPreview ? 'Clipping…' : isPlaying ? 'Stop' : '20s Clip'}
-                      </button>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-xs btn-ghost"
-                        title="Open full video on YouTube"
-                        style={{ textDecoration: 'none' }}
-                      >
-                        <ExternalLink size={12} />
-                      </a>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => handleSelectYouTubeResult(item)}
-                        disabled={!acceptingRequests}
-                      >
-                        Request
-                      </button>
-                    </div>
                   </div>
+
+                  <div className="yt-touch-actions">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isAudioPlaying ? 'btn-secondary' : 'btn-ghost-solid'}`}
+                      onClick={() => handleInstantAudioPreview(item)}
+                      disabled={isAudioLoading}
+                      title="Instant 30-second ad-free song check"
+                    >
+                      {isAudioLoading ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : isAudioPlaying ? (
+                        <Square size={13} />
+                      ) : (
+                        <Play size={14} />
+                      )}
+                      {isAudioPlaying ? 'Stop' : 'Fast Preview'}
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isPlaying ? 'btn-secondary' : 'btn-ghost-solid'}`}
+                      onClick={() => handleToggleKaraokeClip(item)}
+                      disabled={isLoadingPreview}
+                      title="Check 20s karaoke lyrics video clip"
+                    >
+                      {isLoadingPreview ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : isPlaying ? (
+                        <Square size={13} />
+                      ) : (
+                        <Film size={14} />
+                      )}
+                      {isLoadingPreview ? 'Clipping…' : isPlaying ? 'Stop Video' : 'Video'}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      style={{ flex: 1 }}
+                      onClick={() => handleSelectYouTubeResult(item)}
+                      disabled={!acceptingRequests}
+                    >
+                      Sing This!
+                    </button>
+                  </div>
+
+                  {isAudioPlaying ? (
+                    <div className="audio-preview-bar">
+                      <div className="audio-preview-meta">
+                        <Volume2 size={13} className="text-gold" />
+                        <span>Instant Ad-Free Song Check…</span>
+                      </div>
+                      <div className="audio-progress-track">
+                        <div
+                          className="audio-progress-fill"
+                          style={{ width: `${audioProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
 
                   {isLoadingPreview ? (
                     <div className="tubechop-loading">
                       <Loader2 size={14} className="spin text-gold" />
-                      <span>Preparing ad-free 20s karaoke video snippet from the DJ booth… (~4s)</span>
+                      <span>Preparing ad-free 20s karaoke lyrics clip…</span>
                     </div>
                   ) : null}
 

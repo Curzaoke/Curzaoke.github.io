@@ -75,10 +75,10 @@ let vdjDockActive = false;
 let vdjDrawerOpen = false;
 let savedNormalBounds: Electron.Rectangle | null = null;
 let dockBadgeState = { pendingCount: 0, queueCount: 0 };
-let dockCrestSize = 92; // Resizable between 68px and 156px
+let dockDesiredHeight = 440;
 const activeSnippetIds = new Set<string>();
 
-let cachedSvgDataUrl = '';
+let cachedPickDataUrl = '';
 let cachedLiarFontDataUrl = '';
 
 const DRAG_ICON_DATA_URL =
@@ -90,10 +90,10 @@ function getAppIconPath(): string {
   return app.isPackaged ? distIcon : publicIcon;
 }
 
-function getSvgLogoPath(): string {
-  const distSvg = path.join(__dirname, '..', 'dist', 'Curzaoke.svg');
-  const publicSvg = path.join(__dirname, '..', 'public', 'Curzaoke.svg');
-  return app.isPackaged ? distSvg : publicSvg;
+function getPickLogoPath(): string {
+  const distPick = path.join(__dirname, '..', 'dist', 'curzaoke-pick.png');
+  const publicPick = path.join(__dirname, '..', 'public', 'curzaoke-pick.png');
+  return app.isPackaged ? distPick : publicPick;
 }
 
 function getLiarFontPath(): string {
@@ -103,14 +103,14 @@ function getLiarFontPath(): string {
 }
 
 async function warmBrandAssetCache(): Promise<void> {
-  if (!cachedSvgDataUrl) {
+  if (!cachedPickDataUrl) {
     try {
-      const buf = await fs.readFile(getSvgLogoPath());
-      cachedSvgDataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`;
+      const buf = await fs.readFile(getPickLogoPath());
+      cachedPickDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
     } catch {
       try {
         const jpg = await fs.readFile(getAppIconPath());
-        cachedSvgDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+        cachedPickDataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
       } catch {
         // ignore
       }
@@ -205,10 +205,10 @@ async function createSplashWindow(): Promise<void> {
   .crest {
     position: relative;
     z-index: 1;
-    width: 108px;
-    height: 108px;
+    width: 124px;
+    height: 124px;
     object-fit: contain;
-    filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.55)) drop-shadow(0 6px 14px rgba(0,0,0,0.65));
+    filter: drop-shadow(0 0 26px rgba(59, 130, 246, 0.6)) drop-shadow(0 8px 18px rgba(0,0,0,0.7));
     animation: crestFloat 2.6s ease-in-out infinite;
   }
   @keyframes crestFloat {
@@ -268,7 +268,7 @@ async function createSplashWindow(): Promise<void> {
 <body>
   <div class="card">
     <div class="aura"></div>
-    ${cachedSvgDataUrl ? `<img class="crest" src="${cachedSvgDataUrl}" />` : ''}
+    ${cachedPickDataUrl ? `<img class="crest" src="${cachedPickDataUrl}" />` : ''}
     <div class="brand">Curzaoke</div>
     <div class="tagline">everybody's a star</div>
     <div class="bar-wrap"><div class="bar-fill"></div></div>
@@ -309,14 +309,6 @@ async function fulfillGuestSnippet(videoId: string): Promise<{ ok: boolean; erro
   }
 }
 
-function computeDockPillWindowDimensions(crestSize: number): { width: number; height: number } {
-  const clamped = Math.max(68, Math.min(156, Math.round(crestSize)));
-  return {
-    width: clamped + 32,
-    height: clamped + 44,
-  };
-}
-
 function positionDrawerAnchoredToPill(): void {
   if (!mainWindow || mainWindow.isDestroyed() || !vdjDockActive) return;
   const pillBounds =
@@ -327,7 +319,8 @@ function positionDrawerAnchoredToPill(): void {
   const work = display.workArea;
 
   const drawerWidth = 428;
-  const drawerHeight = Math.min(Math.max(540, work.height - 40), Math.max(580, work.height - 24));
+  const maxAvailHeight = Math.max(360, work.height - 24);
+  const drawerHeight = Math.max(330, Math.min(maxAvailHeight, Math.round(dockDesiredHeight)));
 
   let x = work.x + work.width - drawerWidth - 10;
   let y = work.y + 12;
@@ -335,42 +328,37 @@ function positionDrawerAnchoredToPill(): void {
   if (pillBounds) {
     const pillCenterX = pillBounds.x + pillBounds.width / 2;
     const workCenterX = work.x + work.width / 2;
-    // Stick cleanly to the side of the Curzaoke Crest that has more room on screen
+    // Connect the drawer FLUSH directly against the glossy Curzaoke pick emblem!
     if (pillCenterX >= workCenterX) {
-      // Crest is on right side -> stick drawer directly to the LEFT of the crest!
-      x = pillBounds.x - drawerWidth - 8;
-      if (x < work.x + 8) {
-        // Not enough space left -> tuck cleanly right BELOW the crest
-        x = work.x + work.width - drawerWidth - 10;
-        y = pillBounds.y + pillBounds.height + 6;
+      x = pillBounds.x - drawerWidth + 4;
+      if (x < work.x + 6) {
+        x = work.x + work.width - drawerWidth - 6;
+        y = pillBounds.y + pillBounds.height - 2;
       } else {
-        y = pillBounds.y;
+        y = pillBounds.y + 6;
       }
     } else {
-      // Crest is on left side -> stick drawer directly to the RIGHT of the crest!
-      x = pillBounds.x + pillBounds.width + 8;
-      if (x + drawerWidth > work.x + work.width - 8) {
-        x = work.x + 10;
-        y = pillBounds.y + pillBounds.height + 6;
+      x = pillBounds.x + pillBounds.width - 4;
+      if (x + drawerWidth > work.x + work.width - 6) {
+        x = work.x + 6;
+        y = pillBounds.y + pillBounds.height - 2;
       } else {
-        y = pillBounds.y;
+        y = pillBounds.y + 6;
       }
     }
   }
 
-  // Clamp cleanly inside screen workArea
-  const maxHeight = Math.max(500, work.y + work.height - y - 10);
-  const finalHeight = Math.min(drawerHeight, maxHeight);
-  if (y + finalHeight > work.y + work.height - 8) {
-    y = Math.max(work.y + 8, work.y + work.height - finalHeight - 8);
+  // Clamp cleanly inside screen workArea so it never overflows off-monitor
+  if (y + drawerHeight > work.y + work.height - 8) {
+    y = Math.max(work.y + 8, work.y + work.height - drawerHeight - 8);
   }
-  x = Math.max(work.x + 8, Math.min(work.x + work.width - drawerWidth - 8, x));
+  x = Math.max(work.x + 6, Math.min(work.x + work.width - drawerWidth - 6, x));
 
   mainWindow.setBounds({
     x: Math.round(x),
     y: Math.round(y),
     width: drawerWidth,
-    height: Math.round(finalHeight),
+    height: drawerHeight,
   });
 }
 
@@ -392,166 +380,134 @@ function renderDockPillHtml(): string {
     overflow: hidden;
   }
   body {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    padding-top: 8px;
-  }
-  .crest-stage {
-    position: relative;
-    width: var(--crest-size, ${dockCrestSize}px);
-    height: var(--crest-size, ${dockCrestSize}px);
     display: grid;
     place-items: center;
-    -webkit-app-region: drag;
+    padding: 8px;
   }
-  .crest-aura {
+  .pick-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .pick-stage:hover {
+    transform: scale(1.04);
+  }
+  .pick-stage:active {
+    transform: scale(0.95);
+  }
+  .pick-aura {
     position: absolute;
-    inset: 4px;
+    inset: 10%;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(59, 130, 246, 0.48), rgba(236, 201, 104, 0.25), transparent 72%);
+    background: radial-gradient(circle, rgba(37, 99, 235, 0.55), rgba(236, 201, 104, 0.18), transparent 72%);
     filter: blur(8px);
     pointer-events: none;
-    transition: transform 0.2s ease, opacity 0.2s ease;
   }
-  body.has-pending .crest-aura {
-    background: radial-gradient(circle, rgba(245, 158, 11, 0.7), rgba(236, 201, 104, 0.35), transparent 72%);
-    animation: auraPulse 1.6s ease-in-out infinite;
+  body.has-pending .pick-aura {
+    background: radial-gradient(circle, rgba(245, 158, 11, 0.72), rgba(59, 130, 246, 0.3), transparent 72%);
+    animation: auraPulse 1.5s ease-in-out infinite;
   }
   @keyframes auraPulse {
-    0%, 100% { transform: scale(0.95); opacity: 0.78; }
+    0%, 100% { transform: scale(0.94); opacity: 0.76; }
     50% { transform: scale(1.16); opacity: 1; }
   }
-  .crest-btn {
+  .pick-img {
     position: relative;
     z-index: 2;
     width: 92%;
     height: 92%;
-    border: none;
-    background: transparent;
-    padding: 0;
-    cursor: pointer;
-    display: grid;
-    place-items: center;
-    transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
-    -webkit-app-region: no-drag;
-  }
-  .crest-btn:hover {
-    transform: scale(1.06);
-  }
-  .crest-btn:active {
-    transform: scale(0.94);
-  }
-  .crest-img {
-    width: 100%;
-    height: 100%;
     object-fit: contain;
-    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 10px rgba(96, 165, 250, 0.45));
     pointer-events: none;
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.72));
   }
   .badge {
     position: absolute;
-    top: -2px;
-    right: -2px;
+    top: 2%;
+    right: 2%;
     z-index: 4;
-    min-width: 24px;
-    height: 24px;
-    padding: 0 6px;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 7px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 900;
     display: ${countText ? 'grid' : 'none'};
     place-items: center;
-    border: 2px solid #060a18;
+    border: 2.5px solid #050814;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
     pointer-events: none;
     background: ${pending > 0 ? 'linear-gradient(135deg, #fbbf24, #ef4444)' : 'linear-gradient(135deg, #f5dc86, #c69422)'};
-    color: ${pending > 0 ? '#ffffff' : '#060a18'};
+    color: ${pending > 0 ? '#ffffff' : '#050814'};
   }
   .badge.ring::after {
     content: '';
     position: absolute;
-    inset: -4px;
+    inset: -5px;
     border-radius: 999px;
-    border: 2px solid #f59e0b;
+    border: 2.5px solid #f59e0b;
     animation: sonar 1.5s ease-out infinite;
   }
   @keyframes sonar {
     0% { transform: scale(0.85); opacity: 0.9; }
-    100% { transform: scale(1.7); opacity: 0; }
-  }
-  .mini-tools {
-    margin-top: 2px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 6px;
-    border-radius: 999px;
-    background: rgba(8, 13, 30, 0.9);
-    border: 1px solid rgba(236, 201, 104, 0.32);
-    box-shadow: 0 6px 16px rgba(0,0,0,0.55);
-    opacity: 0.16;
-    transition: opacity 0.16s ease;
-    -webkit-app-region: no-drag;
-  }
-  body:hover .mini-tools {
-    opacity: 1;
-  }
-  .drag-grip {
-    font-size: 10px;
-    color: #93a3c7;
-    padding: 0 3px;
-    cursor: grab;
-    -webkit-app-region: drag;
-  }
-  .tool-btn {
-    border: none;
-    background: rgba(255, 255, 255, 0.08);
-    color: #f8fafc;
-    width: 19px;
-    height: 19px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 800;
-    cursor: pointer;
-    display: grid;
-    place-items: center;
-    line-height: 1;
-  }
-  .tool-btn:hover {
-    background: rgba(236, 201, 104, 0.35);
-    color: #fff;
+    100% { transform: scale(1.75); opacity: 0; }
   }
 </style></head>
 <body class="${pending > 0 ? 'has-pending' : ''}">
-  <div class="crest-stage">
-    <div class="crest-aura"></div>
-    <button class="crest-btn" id="toggleBtn" title="Click to open/close Curzaoke Drawer (Ctrl+Shift+K) • Scroll to resize">
-      ${cachedSvgDataUrl ? `<img class="crest-img" src="${cachedSvgDataUrl}" />` : ''}
-    </button>
+  <div class="pick-stage" id="pickStage" title="Click: Open/Hide Curzaoke • Drag: Move • Drag Corners: Resize • Right-Click: Options">
+    <div class="pick-aura"></div>
+    ${cachedPickDataUrl ? `<img class="pick-img" src="${cachedPickDataUrl}" />` : ''}
     <div class="badge ${pending > 0 ? 'ring' : ''}" id="badgeEl">${countText}</div>
   </div>
-  <div class="mini-tools" title="Drag ⠿ to move • −/+ to resize • ⤢ full window">
-    <span class="drag-grip">⠿</span>
-    <button class="tool-btn" id="smallerBtn" title="Make logo smaller">−</button>
-    <button class="tool-btn" id="largerBtn" title="Make logo larger">+</button>
-    <button class="tool-btn" id="exitBtn" title="Restore full window">⤢</button>
-  </div>
   <script>
-    const emit = (cmd) => { window.location.href = 'curzaoke://' + cmd; };
-    document.getElementById('toggleBtn').addEventListener('click', () => emit('toggle'));
-    document.getElementById('smallerBtn').addEventListener('click', () => emit('resize-down'));
-    document.getElementById('largerBtn').addEventListener('click', () => emit('resize-up'));
-    document.getElementById('exitBtn').addEventListener('click', () => emit('exit'));
-    window.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      emit(e.deltaY < 0 ? 'resize-up' : 'resize-down');
-    }, { passive: false });
-    window.__updateCurzaokeBadge = (pending, queue, size) => {
-      if (size) {
-        document.documentElement.style.setProperty('--crest-size', size + 'px');
+    const stage = document.getElementById('pickStage');
+    let down = false;
+    let dragging = false;
+    let startScreenX = 0;
+    let startScreenY = 0;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    stage.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      down = true;
+      dragging = false;
+      startScreenX = e.screenX;
+      startScreenY = e.screenY;
+      offsetX = e.clientX;
+      offsetY = e.clientY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!down) return;
+      const dx = Math.abs(e.screenX - startScreenX);
+      const dy = Math.abs(e.screenY - startScreenY);
+      if (!dragging && (dx > 5 || dy > 5)) {
+        dragging = true;
       }
+      if (dragging && window.karaokeApi) {
+        window.karaokeApi.moveDockPill(Math.round(e.screenX - offsetX), Math.round(e.screenY - offsetY));
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (!down) return;
+      down = false;
+      if (!dragging && e.button === 0 && window.karaokeApi) {
+        window.karaokeApi.toggleVdjDockDrawer();
+      }
+      dragging = false;
+    });
+
+    stage.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (window.karaokeApi) window.karaokeApi.openDockPillMenu();
+    });
+
+    window.__updateCurzaokeBadge = (pending, queue) => {
       document.body.classList.toggle('has-pending', pending > 0);
       const el = document.getElementById('badgeEl');
       if (!el) return;
@@ -562,7 +518,7 @@ function renderDockPillHtml(): string {
       el.style.background = pending > 0
         ? 'linear-gradient(135deg, #fbbf24, #ef4444)'
         : 'linear-gradient(135deg, #f5dc86, #c69422)';
-      el.style.color = pending > 0 ? '#ffffff' : '#060a18';
+      el.style.color = pending > 0 ? '#ffffff' : '#050814';
     };
   </script>
 </body></html>`;
@@ -572,31 +528,9 @@ function updateDockPillLive(): void {
   if (!dockPillWindow || dockPillWindow.isDestroyed()) return;
   dockPillWindow.webContents
     .executeJavaScript(
-      `window.__updateCurzaokeBadge && window.__updateCurzaokeBadge(${dockBadgeState.pendingCount}, ${dockBadgeState.queueCount}, ${dockCrestSize})`
+      `window.__updateCurzaokeBadge && window.__updateCurzaokeBadge(${dockBadgeState.pendingCount}, ${dockBadgeState.queueCount})`
     )
     .catch(() => {});
-}
-
-function resizeDockPill(delta: number): void {
-  const next = Math.max(68, Math.min(156, dockCrestSize + delta));
-  if (next === dockCrestSize) return;
-  dockCrestSize = next;
-  if (dockPillWindow && !dockPillWindow.isDestroyed()) {
-    const old = dockPillWindow.getBounds();
-    const dims = computeDockPillWindowDimensions(dockCrestSize);
-    const centerX = old.x + old.width / 2;
-    const centerY = old.y + old.height / 2;
-    dockPillWindow.setBounds({
-      x: Math.round(centerX - dims.width / 2),
-      y: Math.round(centerY - dims.height / 2),
-      width: dims.width,
-      height: dims.height,
-    });
-    updateDockPillLive();
-    if (vdjDockActive && vdjDrawerOpen) {
-      positionDrawerAnchoredToPill();
-    }
-  }
 }
 
 async function showDockRequestNotification(payload: {
@@ -695,22 +629,32 @@ async function ensureDockPillWindow(): Promise<void> {
   await warmBrandAssetCache();
   const primary = screen.getPrimaryDisplay();
   const work = primary.workArea;
-  const dims = computeDockPillWindowDimensions(dockCrestSize);
+  const initialSize = 104;
 
   dockPillWindow = new BrowserWindow({
-    width: dims.width,
-    height: dims.height,
-    x: work.x + work.width - dims.width - 14,
+    width: initialSize,
+    height: initialSize,
+    minWidth: 68,
+    minHeight: 68,
+    maxWidth: 220,
+    maxHeight: 220,
+    x: work.x + work.width - initialSize - 16,
     y: work.y + 18,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: false,
+    resizable: true,
     hasShadow: false,
-    webPreferences: { sandbox: true },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
   });
   dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
+  dockPillWindow.setAspectRatio(1);
 
   dockPillWindow.on('moved', () => {
     if (vdjDockActive && vdjDrawerOpen) {
@@ -718,18 +662,9 @@ async function ensureDockPillWindow(): Promise<void> {
     }
   });
 
-  dockPillWindow.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith('curzaoke://')) {
-      e.preventDefault();
-      if (url === 'curzaoke://toggle') {
-        applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
-      } else if (url === 'curzaoke://exit') {
-        applyVdjDockMode(false, false).catch(() => {});
-      } else if (url === 'curzaoke://resize-up') {
-        resizeDockPill(14);
-      } else if (url === 'curzaoke://resize-down') {
-        resizeDockPill(-14);
-      }
+  dockPillWindow.on('resized', () => {
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
     }
   });
 
@@ -761,7 +696,7 @@ async function applyVdjDockMode(
       if (mainWindow.isMaximized()) mainWindow.unmaximize();
       savedNormalBounds = mainWindow.getBounds();
       vdjDockActive = true;
-      mainWindow.setMinimumSize(390, 500);
+      mainWindow.setMinimumSize(390, 320);
       mainWindow.setAlwaysOnTop(true, 'floating');
     }
 
@@ -1334,6 +1269,48 @@ function registerIpcHandlers(): void {
       await showDockRequestNotification(payload);
     }
   );
+  ipcMain.on('dock:movePill', (_e, x: number, y: number) => {
+    if (!dockPillWindow || dockPillWindow.isDestroyed()) return;
+    dockPillWindow.setPosition(Math.round(x), Math.round(y), false);
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
+    }
+  });
+  ipcMain.on('dock:openPillMenu', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const menu = Menu.buildFromTemplate([
+      {
+        label: vdjDrawerOpen ? 'Hide Curzaoke Drawer' : 'Open Curzaoke Drawer',
+        click: () => {
+          applyVdjDockMode(true, !vdjDrawerOpen).catch(() => {});
+        },
+      },
+      {
+        label: 'Restore Full Window',
+        click: () => {
+          applyVdjDockMode(false, false).catch(() => {});
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Curzaoke Collection',
+        click: () => {
+          isQuitting = true;
+          folderWatcher.stop();
+          app.quit();
+        },
+      },
+    ]);
+    menu.popup({ window: win ?? undefined });
+  });
+  ipcMain.handle('dock:setContentHeight', (_e, heightPx: number) => {
+    const next = Math.max(330, Math.min(860, Math.round(heightPx)));
+    if (Math.abs(next - dockDesiredHeight) < 12) return;
+    dockDesiredHeight = next;
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
+    }
+  });
 
   // Ad-free 30s audio preview lookup (Deezer primary + iTunes fallback)
   ipcMain.handle('preview:lookup', async (_e, rawTitle: string) => {

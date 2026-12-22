@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 225">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#220b14"/>
+      <stop offset="55%" stop-color="#13102b"/>
+      <stop offset="100%" stop-color="#050814"/>
+    </linearGradient>
+    <radialGradient id="fire" cx="72%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#ef4444" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#050814" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff7d6"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ef4444"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="225" fill="url(#bg)"/>
+  <rect width="400" height="225" fill="url(#fire)"/>
+  <!-- Stage Amp Mesh Grid Subtle -->
+  <g stroke="rgba(255,255,255,0.06)" stroke-width="1">
+    <line x1="220" y1="0" x2="400" y2="180"/>
+    <line x1="260" y1="0" x2="400" y2="140"/>
+    <line x1="180" y1="0" x2="400" y2="220"/>
+    <line x1="400" y1="20" x2="195" y2="225"/>
+    <line x1="400" y1="60" x2="235" y2="225"/>
+  </g>
+  <!-- Stylized Electric Guitar Silhouette + Lightning Bolt -->
+  <g transform="translate(292, 114) rotate(28)">
+    <path d="M-24,8 C-40,14 -44,44 -28,60 C-14,74 16,74 30,58 C44,42 36,14 22,8 C28,-8 18,-22 10,-16 L8,-92 L-8,-92 L-10,-16 C-20,-24 -32,-12 -24,8 Z" fill="#0b1124" stroke="#f5dc86" stroke-width="3"/>
+    <rect x="-12" y="18" width="24" height="9" rx="3" fill="#f5dc86"/>
+    <rect x="-12" y="34" width="24" height="9" rx="3" fill="#fb923c"/>
+    <line x1="-3" y1="-88" x2="-3" y2="48" stroke="#fff" stroke-width="1.2" opacity="0.7"/>
+    <line x1="3" y1="-88" x2="3" y2="48" stroke="#fff" stroke-width="1.2" opacity="0.7"/>
+  </g>
+  <polygon points="222,30 198,86 218,86 202,134 246,72 224,72" fill="url(#bolt)" opacity="0.9"/>
+</svg>

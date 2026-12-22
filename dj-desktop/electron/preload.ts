@@ -107,6 +107,9 @@ export interface KaraokeDesktopApi {
     songTitle: string;
     artist?: string;
   }) => Promise<void>;
+  moveDockPill: (x: number, y: number) => void;
+  openDockPillMenu: () => void;
+  setDockContentHeight: (heightPx: number) => Promise<void>;
   onVdjDockModeChanged: (
     cb: (state: { vdjDockActive: boolean; vdjDrawerOpen: boolean }) => void
   ) => () => void;
@@ -190,6 +193,9 @@ const api: KaraokeDesktopApi = {
   exitVdjDock: () => ipcRenderer.invoke('dock:exit'),
   updateVdjDockBadge: (badge) => ipcRenderer.invoke('dock:updateBadge', badge),
   notifyVdjDockRequest: (payload) => ipcRenderer.invoke('dock:notifyRequest', payload),
+  moveDockPill: (x, y) => ipcRenderer.send('dock:movePill', x, y),
+  openDockPillMenu: () => ipcRenderer.send('dock:openPillMenu'),
+  setDockContentHeight: (heightPx) => ipcRenderer.invoke('dock:setContentHeight', heightPx),
   onVdjDockModeChanged: (cb) => {
     const listener = (
       _e: Electron.IpcRendererEvent,
