@@ -78,7 +78,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
     setLoadingPreviewKey(key);
     try {
       const res = await window.karaokeApi.getDirectKaraokeStream(youtubeUrl);
-      const start = res.durationSec > 45 ? 30 : 0;
+      const start = res.durationSec > 45 ? 14 : 0;
       setPreviewStartSec(start);
       setPreviewStreamUrl(res.streamUrl);
       setPreviewKey(key);
@@ -297,9 +297,13 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                     autoPlay
                     onLoadedMetadata={(e) => {
                       const a = e.currentTarget;
-                      const start = a.duration > 45 ? previewStartSec : 0;
+                      const start = a.duration > 35 ? previewStartSec : 0;
                       setPreviewStartSec(start);
-                      a.currentTime = start;
+                      try {
+                        a.currentTime = start;
+                      } catch {
+                        // ignore seek before ready
+                      }
                       a.play().catch(() => {});
                     }}
                     onTimeUpdate={(e) => {
@@ -497,9 +501,13 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                         autoPlay
                         onLoadedMetadata={(e) => {
                           const a = e.currentTarget;
-                          const start = a.duration > 45 ? previewStartSec : 0;
+                          const start = a.duration > 35 ? previewStartSec : 0;
                           setPreviewStartSec(start);
-                          a.currentTime = start;
+                          try {
+                            a.currentTime = start;
+                          } catch {
+                            // ignore seek before ready
+                          }
                           a.play().catch(() => {});
                         }}
                         onTimeUpdate={(e) => {

@@ -29,7 +29,7 @@ import {
   type LocalTrack,
   type SongRequestDoc,
 } from '@karaoke-desk/shared';
-import type { DjSettings, ResolvedRequest, YtDlpStatus } from './types';
+import type { AppUpdateInfo, DjSettings, ResolvedRequest, YtDlpStatus } from './types';
 import { playNewRequestChime } from './lib/sound';
 import { InboxPage, type SingerFairnessInfo } from './pages/InboxPage';
 import { QueuePage } from './pages/QueuePage';
@@ -72,6 +72,11 @@ export const App: React.FC = () => {
   const [installingYtdlp, setInstallingYtdlp] = useState(false);
   const [ytdlpProgress, setYtdlpProgress] = useState<{ percent: number; receivedMb: number; totalMb: number } | null>(null);
   const [dismissedSetupBanner, setDismissedSetupBanner] = useState(false);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<{ percent: number; receivedMb: number; totalMb: number } | null>(null);
+  const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
   const [vdjDockActive, setVdjDockActive] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -103,14 +108,21 @@ export const App: React.FC = () => {
       setYtdlpStatus(dlp);
       setVdjDockActive(dockState.vdjDockActive);
       setIsMaximized(maxState.maximized);
+      // Silently check GitHub Releases for a newer Curzaoke desktop build on launch
+      window.karaokeApi
+        .checkForAppUpdate()
+        .then((info) => setAppUpdate(info))
+        .catch(() => {});
     })();
     const unsubProg = window.karaokeApi.onYtDlpProgress((prog) => setYtdlpProgress(prog));
+    const unsubUpdProg = window.karaokeApi.onAppUpdateProgress((prog) => setUpdateProgress(prog));
     const unsubDock = window.karaokeApi.onVdjDockModeChanged((s) =>
       setVdjDockActive(s.vdjDockActive)
     );
     const unsubMax = window.karaokeApi.onWindowMaximizedChanged((m) => setIsMaximized(m));
     return () => {
       unsubProg();
+      unsubUpdProg();
       unsubDock();
       unsubMax();
     };
@@ -439,6 +451,42 @@ export const App: React.FC = () => {
     if (!next) return '';
     return `${next.singerName} — ${next.songTitle}`;
   }, [activeQueue]);
+
+  const handleCheckForUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await window.karaokeApi.checkForAppUpdate();
+      setAppUpdate(info);
+      setDismissedUpdateBanner(false);
+      if (info.updateAvailable) {
+        notify(`✨ Curzaoke v${info.latestVersion} is ready! Click Download & Install.`);
+      } else {
+        notify(`You're already on the latest version (v${info.currentVersion})!`);
+      }
+    } catch {
+      notify('Could not check for updates right now.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallAppUpdate = async () => {
+    if (!appUpdate?.downloadUrl || !appUpdate.assetName) return;
+    setInstallingUpdate(true);
+    setUpdateProgress({ percent: 0, receivedMb: 0, totalMb: 85 });
+    notify(`Downloading Curzaoke v${appUpdate.latestVersion}…`);
+    try {
+      await window.karaokeApi.downloadAndInstallAppUpdate({
+        downloadUrl: appUpdate.downloadUrl,
+        assetName: appUpdate.assetName,
+      });
+      notify('Installer launching — Curzaoke will close briefly to apply the update!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Update download failed.');
+      setInstallingUpdate(false);
+      setUpdateProgress(null);
+    }
+  };
 
   const handleInstallYtDlp = async () => {
     setInstallingYtdlp(true);
@@ -1086,6 +1134,58 @@ export const App: React.FC = () => {
           </div>
         </div>
 
+        {appUpdate?.updateAvailable && !dismissedUpdateBanner ? (
+          <div className="setup-banner">
+            <div className="setup-banner-copy">
+              <div className="label-inline">
+                <DownloadCloud size={17} className="text-accent" />
+                <strong>
+                  New Curzaoke Update Available: v{appUpdate.latestVersion}
+                </strong>
+              </div>
+              <div className="muted-xs" style={{ marginTop: 3 }}>
+                {appUpdate.releaseNotes ||
+                  'Click below to automatically download and run the latest Curzaoke Collection installer.'}
+              </div>
+              {installingUpdate && updateProgress ? (
+                <div className="progress-bar-wrap">
+                  <div
+                    className="progress-bar-fill"
+                    style={{ width: `${updateProgress.percent}%` }}
+                  />
+                </div>
+              ) : null}
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={installingUpdate}
+                onClick={handleInstallAppUpdate}
+              >
+                {installingUpdate ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    {updateProgress ? `${updateProgress.percent}%` : 'Downloading…'}
+                  </>
+                ) : (
+                  <>
+                    <DownloadCloud size={14} /> Download &amp; Install
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Remind me later"
+                onClick={() => setDismissedUpdateBanner(true)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {ytdlpStatus && !ytdlpStatus.installed && !dismissedSetupBanner ? (
           <div className="setup-banner">
             <div className="setup-banner-copy">
@@ -1219,6 +1319,12 @@ export const App: React.FC = () => {
               ytdlpStatus={ytdlpStatus}
               installingYtdlp={installingYtdlp}
               ytdlpProgress={ytdlpProgress}
+              appUpdate={appUpdate}
+              checkingUpdate={checkingUpdate}
+              installingUpdate={installingUpdate}
+              updateProgress={updateProgress}
+              onCheckForUpdate={handleCheckForUpdate}
+              onInstallAppUpdate={handleInstallAppUpdate}
               onInstallYtDlp={handleInstallYtDlp}
               onLaunchSimulator={handleLaunchVdjSimulator}
               onSaveSettings={handleSaveSettings}

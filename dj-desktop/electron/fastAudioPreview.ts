@@ -14,6 +14,10 @@ export interface FastKaraokeAudioMeta {
 }
 
 const metaCache = new Map<string, { meta: FastKaraokeAudioMeta; expiresAt: number }>();
+const audioBufferCache = new Map<
+  string,
+  { buffer: Buffer; mimeType: string; expiresAt: number }
+>();
 
 let previewServer: http.Server | null = null;
 let previewServerPort = 0;
@@ -128,14 +132,19 @@ export async function resolveFastKaraokeAudio(
 }
 
 /**
- * Fetches ONLY the first ~320 KB (~50s of 48kbps M4A audio, including MP4 init header)
- * using an explicit HTTP Range header (required by YouTube Android itag 139 to avoid 403!).
- * Finishes in ~0.4–0.6s total and is 16x smaller than video!
+ * Fetches ONLY the first ~350 KB (~55s of 48kbps M4A audio, including MP4 init header)
+ * using an explicit bounded HTTP Range header (required by YouTube Android itag 139 to avoid 403!).
+ * Cached in memory for 15 mins (max 25 tracks) so local <audio> seeking is 0ms and never hits 403!
  */
 export async function fetchFastKaraokeAudioBuffer(videoId: string): Promise<{
   buffer: Buffer;
   mimeType: string;
 }> {
+  const cached = audioBufferCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { buffer: cached.buffer, mimeType: cached.mimeType };
+  }
+
   const meta = await resolveFastKaraokeAudio(videoId);
   const sliceEnd = meta.contentLength > 0 ? Math.min(meta.contentLength - 1, 360_447) : 360_447;
   const res = await net.fetch(meta.audioUrl, {
@@ -145,16 +154,46 @@ export async function fetchFastKaraokeAudioBuffer(videoId: string): Promise<{
     },
   });
   if (!res.ok) {
-    throw new Error(`Audio slice failed (HTTP ${res.status})`);
+    // Retry once after invalidating cached signed URL in case it expired
+    metaCache.delete(videoId);
+    const freshMeta = await resolveFastKaraokeAudio(videoId);
+    const retryEnd =
+      freshMeta.contentLength > 0 ? Math.min(freshMeta.contentLength - 1, 360_447) : 360_447;
+    const retryRes = await net.fetch(freshMeta.audioUrl, {
+      headers: {
+        'User-Agent': ANDROID_UA,
+        Range: `bytes=0-${retryEnd}`,
+      },
+    });
+    if (!retryRes.ok) {
+      throw new Error(`Audio slice failed (HTTP ${retryRes.status})`);
+    }
+    const retryBuf = Buffer.from(await retryRes.arrayBuffer());
+    cacheAudioBuffer(videoId, retryBuf, freshMeta.mimeType);
+    return { buffer: retryBuf, mimeType: freshMeta.mimeType };
   }
-  const ab = await res.arrayBuffer();
-  return { buffer: Buffer.from(ab), mimeType: meta.mimeType };
+
+  const buffer = Buffer.from(await res.arrayBuffer());
+  cacheAudioBuffer(videoId, buffer, meta.mimeType);
+  return { buffer, mimeType: meta.mimeType };
+}
+
+function cacheAudioBuffer(videoId: string, buffer: Buffer, mimeType: string): void {
+  if (audioBufferCache.size >= 25) {
+    const oldestKey = audioBufferCache.keys().next().value;
+    if (oldestKey) audioBufferCache.delete(oldestKey);
+  }
+  audioBufferCache.set(videoId, {
+    buffer,
+    mimeType,
+    expiresAt: Date.now() + 15 * 60 * 1000,
+  });
 }
 
 /**
- * Local loopback streaming proxy inside Electron main process so DJ's <audio>
- * plays YouTube karaoke audio in ~0.4 seconds with the exact Android UA,
- * full HTTP Range seeking, and zero Avast/CORS 403 issues!
+ * Local loopback streaming server inside Electron main process.
+ * Serves HTTP 206/200 directly from the bounded 350 KB in-memory M4A buffer
+ * so Chromium's open-ended `Range: bytes=0-` NEVER hits YouTube with a 403!
  */
 export async function ensureLocalAudioPreviewServer(): Promise<number> {
   if (previewServer && previewServerPort > 0) return previewServerPort;
@@ -169,30 +208,45 @@ export async function ensureLocalAudioPreviewServer(): Promise<number> {
           return;
         }
         const vid = parsed.searchParams.get('v') || '';
-        const meta = await resolveFastKaraokeAudio(vid);
-        const sliceEnd = meta.contentLength > 0 ? Math.min(meta.contentLength - 1, 360_447) : 360_447;
-        const headers: Record<string, string> = {
-          'User-Agent': ANDROID_UA,
-          // Always send an explicit Range header so YouTube Android never returns 403!
-          Range: req.headers.range || `bytes=0-${sliceEnd}`,
-        };
+        const { buffer, mimeType } = await fetchFastKaraokeAudioBuffer(vid);
+        const total = buffer.byteLength;
+        const rangeHeader = req.headers.range;
 
-        const upstream = await net.fetch(meta.audioUrl, { headers });
-        const outHeaders: Record<string, string> = {
-          'Content-Type': meta.mimeType,
-          'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*',
-        };
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        outHeaders['Content-Length'] = String(buf.byteLength);
-        const contentRange = upstream.headers.get('content-range');
-        if (req.headers.range && contentRange) {
-          outHeaders['Content-Range'] = contentRange;
-          res.writeHead(upstream.status, outHeaders);
-        } else {
-          res.writeHead(200, outHeaders);
+        if (rangeHeader) {
+          const m = rangeHeader.match(/bytes=(\d*)-(\d*)/);
+          if (m) {
+            const start = m[1] ? Number(m[1]) : 0;
+            const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+            if (start >= total || start > end) {
+              res.writeHead(416, {
+                'Content-Range': `bytes */${total}`,
+                'Access-Control-Allow-Origin': '*',
+              });
+              res.end();
+              return;
+            }
+            const chunk = buffer.subarray(start, end + 1);
+            res.writeHead(206, {
+              'Content-Type': mimeType || 'audio/mp4',
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Content-Length': String(chunk.byteLength),
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+            });
+            res.end(chunk);
+            return;
+          }
         }
-        res.end(buf);
+
+        res.writeHead(200, {
+          'Content-Type': mimeType || 'audio/mp4',
+          'Content-Length': String(total),
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end(buffer);
       } catch (err) {
         res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end(err instanceof Error ? err.message : 'Preview stream error');
@@ -217,12 +271,18 @@ export async function getLocalProxyKaraokeAudioUrl(youtubeUrl: string): Promise<
   title: string;
   durationSec: number;
 }> {
+  const videoId = extractVideoId(youtubeUrl);
+  if (!videoId) {
+    throw new Error('Invalid YouTube URL');
+  }
+  // Pre-fetch the 350 KB bounded M4A buffer right now so <audio> playback starts in 0ms!
   const [port, meta] = await Promise.all([
     ensureLocalAudioPreviewServer(),
-    resolveFastKaraokeAudio(youtubeUrl),
+    resolveFastKaraokeAudio(videoId),
+    fetchFastKaraokeAudioBuffer(videoId),
   ]);
   return {
-    streamUrl: `http://127.0.0.1:${port}/preview?v=${encodeURIComponent(meta.videoId)}`,
+    streamUrl: `http://127.0.0.1:${port}/preview?v=${encodeURIComponent(meta.videoId)}&t=${Date.now()}`,
     title: meta.title,
     durationSec: meta.durationSec,
   };

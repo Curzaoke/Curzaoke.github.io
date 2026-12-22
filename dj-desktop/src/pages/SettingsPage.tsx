@@ -13,8 +13,9 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
-import type { DjSettings, YtDlpStatus } from '../types';
+import type { AppUpdateInfo, DjSettings, YtDlpStatus } from '../types';
 
 interface SettingsPageProps {
   settings: DjSettings;
@@ -23,6 +24,12 @@ interface SettingsPageProps {
   ytdlpStatus: YtDlpStatus | null;
   installingYtdlp: boolean;
   ytdlpProgress: { percent: number; receivedMb: number; totalMb: number } | null;
+  appUpdate: AppUpdateInfo | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateProgress: { percent: number; receivedMb: number; totalMb: number } | null;
+  onCheckForUpdate: () => Promise<void>;
+  onInstallAppUpdate: () => Promise<void>;
   onInstallYtDlp: () => Promise<void>;
   onLaunchSimulator: () => Promise<void>;
   onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
@@ -50,6 +57,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   ytdlpStatus,
   installingYtdlp,
   ytdlpProgress,
+  appUpdate,
+  checkingUpdate,
+  installingUpdate,
+  updateProgress,
+  onCheckForUpdate,
+  onInstallAppUpdate,
   onInstallYtDlp,
   onLaunchSimulator,
   onSaveSettings,
@@ -404,6 +417,47 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
               {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
             </label>
+
+            <div className="control-card">
+              <div>
+                <div className="label-inline">
+                  <RefreshCw size={15} className="text-cyan" />
+                  <strong>Curzaoke App Updates</strong>
+                </div>
+                <div className="muted-xs">
+                  {appUpdate?.updateAvailable
+                    ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
+                    : `Installed version: v${appUpdate?.currentVersion || '1.0.0'} • Auto-checks GitHub Releases on startup.`}
+                </div>
+              </div>
+              {appUpdate?.updateAvailable ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={installingUpdate}
+                  onClick={onInstallAppUpdate}
+                >
+                  {installingUpdate ? (
+                    <>
+                      <Loader2 size={14} className="spin" />
+                      {updateProgress ? `${updateProgress.percent}%` : 'Downloading…'}
+                    </>
+                  ) : (
+                    'Download & Install'
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={checkingUpdate}
+                  onClick={onCheckForUpdate}
+                >
+                  {checkingUpdate ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                  {checkingUpdate ? 'Checking…' : 'Check Updates'}
+                </button>
+              )}
+            </div>
 
             <button
               type="button"

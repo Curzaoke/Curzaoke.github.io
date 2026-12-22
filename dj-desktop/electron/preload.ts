@@ -11,6 +11,7 @@ import type { ScanResult } from './scanner';
 import type { BoothPollResponse } from './cloudClient';
 import type { VdjQueueTrack } from './virtualDj';
 import type { YtDlpStatus } from './ytdlpManager';
+import type { AppUpdateInfo } from './autoUpdater';
 
 export interface AutoSyncEvent {
   tracks: LocalTrack[];
@@ -102,6 +103,14 @@ export interface KaraokeDesktopApi {
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
+    cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
+  ) => () => void;
+  checkForAppUpdate: () => Promise<AppUpdateInfo>;
+  downloadAndInstallAppUpdate: (payload: {
+    downloadUrl: string;
+    assetName: string;
+  }) => Promise<{ installerPath: string }>;
+  onAppUpdateProgress: (
     cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
   ) => () => void;
   lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;
@@ -198,6 +207,16 @@ const api: KaraokeDesktopApi = {
     ) => cb(data);
     ipcRenderer.on('ytdlp:progress', listener);
     return () => ipcRenderer.removeListener('ytdlp:progress', listener);
+  },
+  checkForAppUpdate: () => ipcRenderer.invoke('updater:check'),
+  downloadAndInstallAppUpdate: (payload) => ipcRenderer.invoke('updater:install', payload),
+  onAppUpdateProgress: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      data: { percent: number; receivedMb: number; totalMb: number }
+    ) => cb(data);
+    ipcRenderer.on('updater:progress', listener);
+    return () => ipcRenderer.removeListener('updater:progress', listener);
   },
   lookupAdFreePreview: (rawTitle) => ipcRenderer.invoke('preview:lookup', rawTitle),
   fulfillSnippet: (videoId) => ipcRenderer.invoke('snippets:fulfill', videoId),

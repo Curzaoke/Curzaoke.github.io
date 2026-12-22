@@ -63,6 +63,7 @@ import {
 } from './virtualDj';
 import { checkYtDlpStatus, installManagedYtDlp } from './ytdlpManager';
 import { refreshVirtualDjSimulator, startVirtualDjSimulator } from './vdjSimulator';
+import { checkForCurzaokeUpdate, downloadAndRunCurzaokeUpdate } from './autoUpdater';
 
 let mainWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
@@ -712,12 +713,15 @@ async function ensureDockPillWindow(): Promise<void> {
   const work = primary.workArea;
   const initialSize = 104;
 
+  // IMPORTANT: Match splashWindow & dockToastWindow exact Windows composition flags —
+  // NEVER pass thickFrame:false, roundedCorners:false, or type:'toolbar' on Windows 10/11
+  // with transparent:true, as that triggers DWM's classic 20px caption bar fallback!
   dockPillWindow = new BrowserWindow({
     width: initialSize,
     height: initialSize,
     x: work.x + work.width - initialSize - 16,
     y: work.y + 18,
-    type: 'toolbar',
+    title: '',
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -727,9 +731,7 @@ async function ensureDockPillWindow(): Promise<void> {
     maximizable: false,
     fullscreenable: false,
     focusable: false,
-    thickFrame: false,
     hasShadow: false,
-    roundedCorners: false,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -738,8 +740,7 @@ async function ensureDockPillWindow(): Promise<void> {
       sandbox: false,
     },
   });
-  dockPillWindow.setMenu(null);
-  dockPillWindow.setMenuBarVisibility(false);
+  dockPillWindow.webContents.on('page-title-updated', (e) => e.preventDefault());
   dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
 
   dockPillWindow.on('moved', () => {
@@ -1307,6 +1308,29 @@ function registerIpcHandlers(): void {
       event.sender.send('ytdlp:progress', progress);
     });
   });
+
+  // Built-in 1-Click GitHub Releases Auto-Updater (for sending future updates effortlessly!)
+  ipcMain.handle('updater:check', () => checkForCurzaokeUpdate());
+
+  ipcMain.handle(
+    'updater:install',
+    async (event, payload: { downloadUrl: string; assetName: string }) => {
+      const res = await downloadAndRunCurzaokeUpdate(
+        payload.downloadUrl,
+        payload.assetName,
+        (progress) => {
+          event.sender.send('updater:progress', progress);
+        }
+      );
+      // Give the installer a moment to launch, then quit cleanly so it can overwrite files
+      setTimeout(() => {
+        isQuitting = true;
+        folderWatcher.stop();
+        app.quit();
+      }, 900);
+      return res;
+    }
+  );
 
   // TubeChop 20s karaoke snippet fulfillment (called on live booth poll)
   ipcMain.handle('snippets:fulfill', (_e, videoId: string) => fulfillGuestSnippet(videoId));

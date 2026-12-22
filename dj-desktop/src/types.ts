@@ -41,6 +41,18 @@ export interface YtDlpStatus {
   hasFfmpeg: boolean;
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+  checkedAt: string;
+}
+
 export interface AutoSyncEvent {
   tracks: LocalTrack[];
   scannedAt: string;
@@ -154,6 +166,14 @@ export interface KaraokeDesktopApi {
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
+    cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
+  ) => () => void;
+  checkForAppUpdate: () => Promise<AppUpdateInfo>;
+  downloadAndInstallAppUpdate: (payload: {
+    downloadUrl: string;
+    assetName: string;
+  }) => Promise<{ installerPath: string }>;
+  onAppUpdateProgress: (
     cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
   ) => () => void;
   lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;

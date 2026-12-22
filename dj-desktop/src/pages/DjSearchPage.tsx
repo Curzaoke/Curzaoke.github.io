@@ -121,7 +121,7 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
     setYtError('');
     try {
       const res = await window.karaokeApi.getDirectKaraokeStream(item.url);
-      setPreviewStartSec(res.durationSec > 45 ? 30 : 0);
+      setPreviewStartSec(res.durationSec > 45 ? 14 : 0);
       setPreviewStreamUrl(res.streamUrl);
       setPreviewId(item.videoId);
       setPreviewElapsed(0);
@@ -378,9 +378,13 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
                         autoPlay
                         onLoadedMetadata={(e) => {
                           const a = e.currentTarget;
-                          const start = a.duration > 45 ? previewStartSec : 0;
+                          const start = a.duration > 35 ? previewStartSec : 0;
                           setPreviewStartSec(start);
-                          a.currentTime = start;
+                          try {
+                            a.currentTime = start;
+                          } catch {
+                            // ignore seek before ready
+                          }
                           a.play().catch(() => {});
                         }}
                         onTimeUpdate={(e) => {
