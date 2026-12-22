@@ -307,11 +307,42 @@ export const SONG_CATEGORIES: SongCategory[] = [
   },
 ];
 
+/**
+ * Smart Auto-Categorizer: checks curated artists, title keywords, and brand/folder tags
+ * so tracks automatically sort into the right vibe folders! Tracks that don't match a
+ * specific era/genre automatically surface in "Karaoke Classics" so NO song is ever orphaned.
+ */
+export function categorizeTrack(track: PublicTrack): string[] {
+  const hay = normalizeForSearch(`${track.artist} ${track.title} ${track.brand}`);
+  const matched: string[] = [];
+
+  for (const cat of SONG_CATEGORIES) {
+    if (cat.keywords.some((kw) => hay.includes(normalizeForSearch(kw)))) {
+      matched.push(cat.id);
+    }
+  }
+
+  // Secondary genre/mood auto-detection cues for any track not in the curated artist list
+  if (matched.length === 0) {
+    if (/\b(love|heart|cry|tears|forever|angel|always|ballad|slow|piano|alone|goodbye)\b/.test(hay)) {
+      matched.push('ballads');
+    } else if (/\b(rock|roll|punk|metal|guitar|rebel|highway|thunder|fire|indie)\b/.test(hay)) {
+      matched.push('rock');
+    } else if (/\b(duet|feat|ft|with|party|dance|disco|groove|night|club)\b/.test(hay)) {
+      matched.push('duets');
+    } else if (/\b(80s|90s|retro|synth|funk|motown|soul|oldies)\b/.test(hay)) {
+      matched.push('throwbacks');
+    } else if (/\b(2020|2021|2022|2023|2024|2025|2026|tiktok|viral|pop)\b/.test(hay)) {
+      matched.push('modern');
+    } else {
+      // Every remaining song automatically joins Karaoke Classics so 100% of the songbook is categorized!
+      matched.push('classics');
+    }
+  }
+
+  return matched;
+}
+
 export function matchTracksForCategory(tracks: PublicTrack[], categoryId: string): PublicTrack[] {
-  const cat = SONG_CATEGORIES.find((c) => c.id === categoryId);
-  if (!cat) return tracks;
-  return tracks.filter((t) => {
-    const hay = normalizeForSearch(`${t.artist} ${t.title}`);
-    return cat.keywords.some((kw) => hay.includes(normalizeForSearch(kw)));
-  });
+  return tracks.filter((t) => categorizeTrack(t).includes(categoryId));
 }

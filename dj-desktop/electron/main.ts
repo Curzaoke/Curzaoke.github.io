@@ -142,6 +142,7 @@ async function createSplashWindow(): Promise<void> {
     height: 330,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
     resizable: false,
     skipTaskbar: true,
@@ -259,11 +260,12 @@ async function createSplashWindow(): Promise<void> {
   .status {
     position: relative;
     z-index: 1;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #93a3c7;
+    letter-spacing: 0.05em;
+    color: #dbeafe;
+    min-height: 18px;
+    transition: opacity 0.25s ease;
   }
 </style></head>
 <body>
@@ -273,8 +275,35 @@ async function createSplashWindow(): Promise<void> {
     <div class="brand">Curzaoke</div>
     <div class="tagline">everybody's a star</div>
     <div class="bar-wrap"><div class="bar-fill"></div></div>
-    <div class="status">Launching VirtualDJ Companion</div>
+    <div class="status" id="splashMsg">Looking at the stars...</div>
   </div>
+  <script>
+    const quips = [
+      "Looking at the stars...",
+      "Checking the mail one more time...",
+      "Telling you now before you go...",
+      "Waking up Megan...",
+      "Falling in love with a girl I'll never know..."
+    ];
+    for (let i = quips.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [quips[i], quips[j]] = [quips[j], quips[i]];
+    }
+    const seq = [quips[0], quips[1], "Loading Absolutely Everything"];
+    const el = document.getElementById('splashMsg');
+    if (el) {
+      el.textContent = seq[0];
+      let idx = 1;
+      const timer = setInterval(() => {
+        if (idx >= seq.length) { clearInterval(timer); return; }
+        el.style.opacity = '0';
+        setTimeout(() => {
+          el.textContent = seq[idx++];
+          el.style.opacity = '1';
+        }, 180);
+      }, 820);
+    }
+  </script>
 </body></html>`;
 
   await splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
@@ -683,11 +712,13 @@ async function ensureDockPillWindow(): Promise<void> {
     title: '',
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
     thickFrame: false,
     hasShadow: false,
+    roundedCorners: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -695,6 +726,7 @@ async function ensureDockPillWindow(): Promise<void> {
       sandbox: false,
     },
   });
+  dockPillWindow.setBackgroundColor('#00000000');
   dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
 
   dockPillWindow.on('moved', () => {
@@ -954,7 +986,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     const elapsed = Date.now() - bootStartedAt;
-    const minSplashMs = 1100;
+    const minSplashMs = 2450;
     const delay = Math.max(0, minSplashMs - elapsed);
     setTimeout(() => {
       closeSplashWindow();
@@ -1110,6 +1142,7 @@ function registerIpcHandlers(): void {
       const settings = loadSettings();
       return runConfigurableSourcingHook({
         commandTemplate: settings.sourcingCommandTemplate,
+        filenamePattern: settings.downloadFilenamePattern,
         outputDir: settings.watchedRequestsDir,
         url: payload.url,
         artist: payload.artist,

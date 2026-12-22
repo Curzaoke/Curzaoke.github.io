@@ -232,9 +232,12 @@ code,
 
 .sidebar-brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 4px 6px;
+  text-align: center;
+  gap: 6px;
+  padding: 6px 4px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .logo-ring-sm {
@@ -1399,11 +1402,11 @@ code,
   transition: width 0.2s linear;
 }
 
-/* Prominent Glossy 3D Curzaoke Crest + Liar Script Sidebar Wordmark */
+/* Prominent Centered Glossy 3D Curzaoke Crest + Unclipped Liar Script Wordmark */
 .sidebar-emblem-wrap {
   position: relative;
-  width: 66px;
-  height: 66px;
+  width: 86px;
+  height: 86px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -1411,36 +1414,38 @@ code,
 
 .sidebar-emblem-glow {
   position: absolute;
-  inset: -5px;
+  inset: -6px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.58), rgba(236, 201, 104, 0.2), transparent 72%);
-  filter: blur(10px);
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.62), rgba(236, 201, 104, 0.22), transparent 72%);
+  filter: blur(12px);
 }
 
 .sidebar-emblem-svg {
   position: relative;
   z-index: 1;
-  width: 64px;
-  height: 64px;
+  width: 82px;
+  height: 82px;
   object-fit: contain;
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(59, 130, 246, 0.5));
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 14px rgba(59, 130, 246, 0.55));
 }
 
 .brand-script-name {
   font-family: 'Liar Script', 'Outfit', cursive, sans-serif;
-  font-size: 2.3rem;
-  line-height: 0.92;
+  font-size: 2.75rem;
+  line-height: 0.96;
   background: linear-gradient(180deg, #ffffff 10%, #f8e59d 62%, #d4a62e 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  padding-right: 4px;
+  padding: 2px 14px 4px 14px;
+  overflow: visible;
 }
 
 .brand-script-tag {
   font-family: 'Liar Script', 'Inter', cursive, sans-serif;
-  font-size: 1.05rem;
+  font-size: 1.15rem;
   color: #dbeafe;
-  margin-top: -3px;
+  margin-top: -6px;
+  padding: 0 8px;
 }
 
 /* Executive Booth KPI Status Ribbon */
@@ -1591,6 +1596,14 @@ code,
   padding: 0;
 }
 
+.desktop-shell.vdj-dock-mode .sidebar-brand {
+  flex-direction: row;
+  text-align: left;
+  justify-content: center;
+  padding: 0 0 6px;
+  gap: 10px;
+}
+
 .desktop-shell.vdj-dock-mode .sidebar-emblem-wrap {
   width: 44px;
   height: 44px;
@@ -1602,12 +1615,14 @@ code,
 }
 
 .desktop-shell.vdj-dock-mode .brand-script-name {
-  font-size: 1.7rem;
+  font-size: 1.85rem;
+  padding: 2px 10px;
 }
 
 .desktop-shell.vdj-dock-mode .brand-script-tag {
   display: block;
-  font-size: 0.85rem;
+  font-size: 0.88rem;
+  margin-top: -4px;
 }
 
 .desktop-shell.vdj-dock-mode .sidebar-nav {
@@ -1681,4 +1696,67 @@ code,
   background: rgba(245, 158, 11, 0.18);
   border: 1px solid rgba(245, 158, 11, 0.48);
   color: #fde68a;
+}
+
+/* Visual Download Filename Pill Builder */
+.filename-builder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border-radius: 13px;
+  background: rgba(11, 17, 36, 0.85);
+  border: 1px solid rgba(236, 201, 104, 0.24);
+  margin-top: 6px;
+}
+
+.filename-preview-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(5, 8, 20, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.77rem;
+  color: var(--muted);
+  overflow-x: auto;
+}
+
+.filename-preview-pill code {
+  color: #f8e59d;
+  font-weight: 700;
+}
+
+.pill-builder-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.token-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 201, 104, 0.42);
+  background: rgba(236, 201, 104, 0.13);
+  color: #f8e59d;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.token-pill-btn:hover {
+  background: rgba(236, 201, 104, 0.26);
+  color: #fff;
+}
+
+.chip-btn-active {
+  background: rgba(236, 201, 104, 0.22);
+  border-color: rgba(236, 201, 104, 0.6);
+  color: #f8e59d;
 }

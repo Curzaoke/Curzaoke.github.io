@@ -177,20 +177,31 @@ async function encryptRfc8291Payload(
   return concatBytes(header, ciphertext);
 }
 
+function parseVapidPrivateJwk(raw: string): JsonWebKey {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    return JSON.parse(trimmed) as JsonWebKey;
+  }
+  // Support base64url-encoded JWK (immune to shell quote stripping!)
+  const decodedBytes = b64UrlDecode(trimmed);
+  const jsonText = new TextDecoder().decode(decodedBytes);
+  return JSON.parse(jsonText) as JsonWebKey;
+}
+
 export async function sendWebPushNotification(
   sub: PushSubRecord,
   payload: WebPushPayload,
   vapidPublicKey: string,
   vapidPrivateJwkRaw: string
-): Promise<{ ok: boolean; status: number; gone: boolean }> {
+): Promise<{ ok: boolean; status: number; gone: boolean; errorDetail?: string }> {
   if (!vapidPublicKey || !vapidPrivateJwkRaw) {
-    return { ok: false, status: 0, gone: false };
+    return { ok: false, status: 0, gone: false, errorDetail: 'Missing VAPID keys' };
   }
   try {
     const endpointUrl = new URL(sub.endpoint);
     const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
-    const privateJwk = JSON.parse(vapidPrivateJwkRaw) as JsonWebKey;
-    const jwt = await signVapidJwt(audience, 'mailto:curzaoke@example.com', privateJwk);
+    const privateJwk = parseVapidPrivateJwk(vapidPrivateJwkRaw);
+    const jwt = await signVapidJwt(audience, 'mailto:curzaoke@curzaoke.github.io', privateJwk);
 
     const plaintext = new TextEncoder().encode(JSON.stringify(payload));
     const encryptedBody = await encryptRfc8291Payload(plaintext, sub.p256dh, sub.auth);
@@ -207,12 +218,19 @@ export async function sendWebPushNotification(
       body: toArrayBuffer(encryptedBody),
     });
 
+    const errText = res.ok ? undefined : (await res.text().catch(() => '')).slice(0, 140);
     return {
       ok: res.ok,
       status: res.status,
       gone: res.status === 404 || res.status === 410,
+      errorDetail: errText,
     };
-  } catch {
-    return { ok: false, status: 0, gone: false };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      gone: false,
+      errorDetail: err instanceof Error ? err.message : 'Push crypto error',
+    };
   }
 }

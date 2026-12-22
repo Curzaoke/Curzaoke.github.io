@@ -491,7 +491,12 @@ return () => window.clearInterval(timer);
     stopSongbookPreview();
     setLoadingPreviewId(track.id);
     try {
-      const res = await fetchAdFreePreview(gigId, `${track.artist} ${track.title}`);
+      const res = await fetchAdFreePreview(
+        gigId,
+        `${track.artist} ${track.title}`,
+        track.artist,
+        track.title
+      );
       if (!res.previewUrl) {
         showToast('No 30s audio preview available for this track.');
         setLoadingPreviewId(null);

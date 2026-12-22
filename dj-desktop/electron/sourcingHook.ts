@@ -14,6 +14,7 @@ import {
 
 export interface RunHookParams {
   commandTemplate: string;
+  filenamePattern?: string;
   outputDir: string;
   url: string;
   artist: string;
@@ -302,8 +303,15 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
 
   const safeArtist = sanitizeWindowsFilename(artist || 'Karaoke');
   const safeTitle = sanitizeWindowsFilename(title || 'Track');
+  const rawPattern = (params.filenamePattern || '{artist} - {title} [Karaoke]').trim();
+  const formattedName = rawPattern
+    .replace(/\{artist\}/gi, artist ? safeArtist : '')
+    .replace(/\{title\}/gi, safeTitle)
+    .replace(/^\s*[-–—]+\s*|\s*[-–—]+\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   const safeName = sanitizeWindowsFilename(
-    artist ? `${safeArtist} - ${safeTitle} [Karaoke]` : `${safeTitle} [Karaoke]`
+    formattedName || (artist ? `${safeArtist} - ${safeTitle} [Karaoke]` : `${safeTitle} [Karaoke]`)
   );
 
   // Instant bonus: if the guest previewed this exact video earlier, copy our cached MP4 immediately!

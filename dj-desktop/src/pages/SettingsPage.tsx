@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
-import { Save, FolderOpen, KeyRound, CheckCircle2, Cloud, DownloadCloud, Loader2, MonitorPlay } from 'lucide-react';
+import {
+  Save,
+  FolderOpen,
+  KeyRound,
+  CheckCircle2,
+  Sliders,
+  DownloadCloud,
+  Loader2,
+  MonitorPlay,
+  FileAudio2,
+  Plus,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import type { DjSettings, YtDlpStatus } from '../types';
 
 interface SettingsPageProps {
@@ -16,8 +30,18 @@ interface SettingsPageProps {
   onNotify: (msg: string) => void;
 }
 
-const DEFAULT_YTDLP_TEMPLATE =
-  'yt-dlp --compat-options no-certifi --extractor-args "youtube:player_client=android_vr" -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"';
+const FILENAME_PRESETS = [
+  { label: 'Artist - Title [Karaoke]', pattern: '{artist} - {title} [Karaoke]' },
+  { label: 'Artist - Title', pattern: '{artist} - {title}' },
+  { label: 'Title - Artist', pattern: '{title} - {artist}' },
+];
+
+const FILENAME_PILLS = [
+  { label: '+ Artist', token: '{artist}' },
+  { label: '+ Song Title', token: '{title}' },
+  { label: '+ -', token: '-' },
+  { label: '+ [Karaoke]', token: '[Karaoke]' },
+];
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
@@ -38,8 +62,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [guestPublicUrl, setGuestPublicUrl] = useState(settings.guestPublicUrl);
   const [djKeyInput, setDjKeyInput] = useState('');
   const [watchedRequestsDir, setWatchedRequestsDir] = useState(settings.watchedRequestsDir);
-  const [sourcingCommandTemplate, setSourcingCommandTemplate] = useState(
-    settings.sourcingCommandTemplate
+  const [downloadFilenamePattern, setDownloadFilenamePattern] = useState(
+    settings.downloadFilenamePattern || '{artist} - {title} [Karaoke]'
   );
   const [playNotificationSound, setPlayNotificationSound] = useState(
     settings.playNotificationSound
@@ -49,6 +73,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vdjDocsDir, setVdjDocsDir] = useState(settings.vdjDocsDir);
   const [vdjNetworkUrl, setVdjNetworkUrl] = useState(settings.vdjNetworkUrl || 'http://127.0.0.1:80');
   const [vdjTestStatus, setVdjTestStatus] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const filenamePreview = (downloadFilenamePattern || '{artist} - {title} [Karaoke]')
+    .replace(/\{artist\}/gi, 'Queen')
+    .replace(/\{title\}/gi, 'Bohemian Rhapsody')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const appendPillToken = (token: string) => {
+    setDownloadFilenamePattern((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return token;
+      return `${trimmed} ${token}`;
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +97,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       cloudAppUrl: cloudAppUrl.trim().replace(/\/+$/, ''),
       guestPublicUrl: guestPublicUrl.trim().replace(/\/+$/, ''),
       watchedRequestsDir: watchedRequestsDir.trim(),
-      sourcingCommandTemplate: sourcingCommandTemplate.trim(),
+      downloadFilenamePattern:
+        downloadFilenamePattern.trim() || '{artist} - {title} [Karaoke]',
       playNotificationSound,
       autoSyncFolders,
       minimizeToTray,
@@ -82,18 +122,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     <div className="page-stack">
       <div className="page-header">
         <div>
-          <h1>Settings &amp; Integrations</h1>
+          <h1>Booth Settings</h1>
           <p className="muted-sm">
-            Connect to your live Cloudflare Songbook &amp; Request Server, Virtual DJ watched
-            folder, and optional local sourcing hook.
+            Customize your show name, VirtualDJ folders, and how downloaded karaoke files are named.
           </p>
         </div>
         {cloudConnected ? (
           <span className="pill pill-green">
-            <CheckCircle2 size={13} /> Cloud Connected
+            <CheckCircle2 size={13} /> Booth Live &amp; Ready
           </span>
         ) : (
-          <span className="pill pill-amber">Not Connected</span>
+          <span className="pill pill-amber">Offline — Enter Passkey</span>
         )}
       </div>
 
@@ -103,8 +142,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div className="two-col">
           <div className="panel stack-md">
             <div className="label-inline">
-              <Cloud size={17} className="text-accent" />
-              <h3 style={{ margin: 0 }}>Cloudflare Live Songbook &amp; Requests</h3>
+              <Sliders size={17} className="text-accent" />
+              <h3 style={{ margin: 0 }}>Show &amp; App Preferences</h3>
             </div>
 
             <label className="field">
@@ -113,33 +152,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="text"
                 value={djName}
                 onChange={(e) => setDjName(e.target.value)}
-                placeholder="e.g. DJ Mike Karaoke"
-              />
-            </label>
-
-            <label className="field">
-              <span>Guest Public QR Link (GitHub Pages)</span>
-              <input
-                type="url"
-                value={guestPublicUrl}
-                onChange={(e) => setGuestPublicUrl(e.target.value)}
-                placeholder="https://curzaoke.github.io"
-              />
-            </label>
-
-            <label className="field">
-              <span>Cloudflare Backend API URL</span>
-              <input
-                type="url"
-                value={cloudAppUrl}
-                onChange={(e) => setCloudAppUrl(e.target.value)}
-                placeholder="https://curzaoke.oxtailnightmare.workers.dev"
+                placeholder="Curzaoke"
               />
             </label>
 
             <label className="field">
               <span className="label-inline">
-                <KeyRound size={13} /> DJ Passkey (Encrypted locally with Windows DPAPI)
+                <KeyRound size={13} /> DJ Passkey (Saved securely on this PC)
               </span>
               <input
                 type="password"
@@ -147,19 +166,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onChange={(e) => setDjKeyInput(e.target.value)}
                 placeholder={
                   settings.hasDjAdminKey
-                    ? '•••••••• (Saved securely — enter new passkey to change)'
-                    : 'Paste your DJ Passkey here'
+                    ? '•••••••• (Saved — enter new passkey to change)'
+                    : 'Paste your Curzaoke DJ Passkey here'
                 }
-              />
-            </label>
-
-            <label className="field">
-              <span>Gig Room ID (default: main)</span>
-              <input
-                type="text"
-                value={gigId}
-                onChange={(e) => setGigId(e.target.value)}
-                placeholder="main"
               />
             </label>
 
@@ -187,20 +196,77 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 checked={minimizeToTray}
                 onChange={(e) => setMinimizeToTray(e.target.checked)}
               />
-              <span>Minimize to Windows System Tray when closing window</span>
+              <span>Keep running in Windows System Tray when closing window</span>
             </label>
+
+            <div className="filename-builder-card">
+              <div className="row-between">
+                <span className="label-inline">
+                  <FileAudio2 size={15} className="text-accent" />
+                  <strong>Downloaded Track Filename Style</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => setDownloadFilenamePattern('')}
+                  title="Clear filename pattern"
+                >
+                  <RotateCcw size={12} /> Clear
+                </button>
+              </div>
+
+              <div className="filename-preview-pill">
+                <span>Preview:</span>
+                <code>{filenamePreview || 'Queen - Bohemian Rhapsody'}.mp4</code>
+              </div>
+
+              <div className="pill-builder-row">
+                {FILENAME_PILLS.map((p) => (
+                  <button
+                    key={p.token}
+                    type="button"
+                    className="token-pill-btn"
+                    onClick={() => appendPillToken(p.token)}
+                  >
+                    <Plus size={12} /> {p.label.replace(/^\+\s*/, '')}
+                  </button>
+                ))}
+              </div>
+
+              <input
+                type="text"
+                value={downloadFilenamePattern}
+                onChange={(e) => setDownloadFilenamePattern(e.target.value)}
+                placeholder="{artist} - {title} [Karaoke]"
+              />
+
+              <div className="preset-chips">
+                {FILENAME_PRESETS.map((preset) => (
+                  <button
+                    key={preset.pattern}
+                    type="button"
+                    className={`chip-btn ${
+                      downloadFilenamePattern === preset.pattern ? 'chip-btn-active' : ''
+                    }`}
+                    onClick={() => setDownloadFilenamePattern(preset.pattern)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="panel stack-md">
-            <h3>Virtual DJ &amp; Local Sourcing Hook</h3>
+            <h3>VirtualDJ &amp; Downloads</h3>
             <label className="field">
-              <span>Virtual DJ Watched Requests Folder</span>
+              <span>Downloads &amp; New Requests Folder</span>
               <div className="inline-form">
                 <input
                   type="text"
                   value={watchedRequestsDir}
                   onChange={(e) => setWatchedRequestsDir(e.target.value)}
-                  placeholder="D:\Karaoke\_New Requests"
+                  placeholder="E:\Karaoke"
                 />
                 <button
                   type="button"
@@ -211,13 +277,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </div>
               <span className="muted-xs">
-                Pin this folder in Virtual DJ&apos;s browser so newly sourced tracks appear
+                Pin this folder in VirtualDJ&apos;s browser so newly downloaded tracks appear
                 instantly.
               </span>
             </label>
 
             <label className="field">
-              <span>VirtualDJ Data Folder (Leave blank for default Documents\VirtualDJ)</span>
+              <span>VirtualDJ Data Folder (Optional)</span>
               <div className="inline-form">
                 <input
                   type="text"
@@ -237,13 +303,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </div>
               <span className="muted-xs">
-                Used for automatic <code>Curzaoke Live Queue.m3u</code> (#EXTVDJ singer queue) and
-                VirtualDJ Video Overlay PNGs.
+                Used for automatic <code>Curzaoke Live Queue.m3u</code> singer playlists &amp; QR
+                overlay PNGs.
               </span>
             </label>
 
+            <div className="control-card">
+              <div>
+                <div className="label-inline">
+                  <FolderOpen size={15} className="text-cyan" />
+                  <strong>1-Click VirtualDJ Folder Pack</strong>
+                </div>
+                <div className="muted-xs">
+                  Sets up <code>Curzaoke Live Queue.m3u</code>, <code>Curzaoke Requests\</code>, and{' '}
+                  <code>Curzaoke Overlay\</code> inside <code>Documents\VirtualDJ\</code>.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  try {
+                    const res = await window.karaokeApi.installVdjFolderPack();
+                    setWatchedRequestsDir(res.requestsDir);
+                    onNotify('Installed Curzaoke VirtualDJ Folder Pack into Documents\\VirtualDJ!');
+                    await window.karaokeApi.revealFile(res.guidePath);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Folder pack setup failed.');
+                  }
+                }}
+              >
+                Install Pack
+              </button>
+            </div>
+
+            <div className="control-card">
+              <div>
+                <div className="label-inline">
+                  <DownloadCloud size={15} className="text-accent" />
+                  <strong>Karaoke Downloader Helper</strong>
+                </div>
+                <div className="muted-xs">
+                  {ytdlpStatus?.installed
+                    ? `Ready (${ytdlpStatus.version} • Automatic)`
+                    : 'Click once to install (~23 MB) for 1-click karaoke track downloads.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${ytdlpStatus?.installed ? 'btn-secondary' : 'btn-primary'}`}
+                disabled={installingYtdlp}
+                onClick={onInstallYtDlp}
+              >
+                {installingYtdlp ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
+                  </>
+                ) : ytdlpStatus?.installed ? (
+                  'Update Helper'
+                ) : (
+                  'Install Automatically'
+                )}
+              </button>
+            </div>
+
             <label className="field">
-              <span>VirtualDJ Network Control URL (Optional 1-Click Send)</span>
+              <span>VirtualDJ Network Control (Optional 1-Click Send)</span>
               <div className="inline-form">
                 <input
                   type="url"
@@ -261,109 +387,62 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       setVdjTestStatus(`Connected to VirtualDJ (${res.version})!`);
                     } catch (err) {
                       setVdjTestStatus(
-                        `Not connected (enable Settings → Extensions → Network Control in VirtualDJ): ${
-                          err instanceof Error ? err.message : 'Failed'
-                        }`
+                        `Not connected: ${err instanceof Error ? err.message : 'Failed'}`
                       );
                     }
                   }}
                 >
-                  Test VDJ
+                  Test
                 </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={onLaunchSimulator}
-                  title="Opens a simulated VirtualDJ Karaoke Mode window to test everything without owning VirtualDJ"
                 >
-                  <MonitorPlay size={14} /> Launch Simulator
+                  <MonitorPlay size={14} /> Simulator
                 </button>
               </div>
               {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
             </label>
 
-            <div className="control-card">
-              <div>
-                <div className="label-inline">
-                  <FolderOpen size={15} className="text-cyan" />
-                  <strong>1-Click VirtualDJ Folder Pack</strong>
-                </div>
-                <div className="muted-xs">
-                  Creates <code>Playlists\Curzaoke Live Queue.m3u</code>,{' '}
-                  <code>Curzaoke Requests\</code>, <code>Curzaoke Overlay\</code>, and a quick guide
-                  directly inside <code>Documents\VirtualDJ\</code>.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={async () => {
-                  try {
-                    const res = await window.karaokeApi.installVdjFolderPack();
-                    setWatchedRequestsDir(res.requestsDir);
-                    onNotify('Installed Curzaoke VirtualDJ Folder Pack into Documents\\VirtualDJ!');
-                    await window.karaokeApi.revealFile(res.guidePath);
-                  } catch (err) {
-                    onNotify(err instanceof Error ? err.message : 'Folder pack setup failed.');
-                  }
-                }}
-              >
-                Install into VDJ Folder
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              style={{ alignSelf: 'flex-start', marginTop: 4 }}
+              onClick={() => setShowAdvanced((v) => !v)}
+            >
+              {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {showAdvanced ? 'Hide Advanced Connection' : 'Advanced Connection (Pre-Configured)'}
+            </button>
 
-            <div className="control-card">
-              <div>
-                <div className="label-inline">
-                  <DownloadCloud size={15} className="text-accent" />
-                  <strong>YouTube Downloader Helper (yt-dlp)</strong>
-                </div>
-                <div className="muted-xs">
-                  {ytdlpStatus?.installed
-                    ? `Installed (${ytdlpStatus.version} • ${
-                        ytdlpStatus.source === 'bundled' ? 'App Managed' : 'System PATH'
-                      })`
-                    : 'Not installed yet — click to install automatically (~23 MB) for 1-click song downloads.'}
-                </div>
+            {showAdvanced ? (
+              <div className="stack-md" style={{ paddingTop: 4 }}>
+                <label className="field">
+                  <span>Guest Web App URL</span>
+                  <input
+                    type="url"
+                    value={guestPublicUrl}
+                    onChange={(e) => setGuestPublicUrl(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Backend API URL</span>
+                  <input
+                    type="url"
+                    value={cloudAppUrl}
+                    onChange={(e) => setCloudAppUrl(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Gig Room ID</span>
+                  <input
+                    type="text"
+                    value={gigId}
+                    onChange={(e) => setGigId(e.target.value)}
+                  />
+                </label>
               </div>
-              <button
-                type="button"
-                className={`btn btn-sm ${ytdlpStatus?.installed ? 'btn-secondary' : 'btn-primary'}`}
-                disabled={installingYtdlp}
-                onClick={onInstallYtDlp}
-              >
-                {installingYtdlp ? (
-                  <>
-                    <Loader2 size={14} className="spin" />
-                    {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
-                  </>
-                ) : ytdlpStatus?.installed ? (
-                  'Reinstall / Update'
-                ) : (
-                  'Install Automatically'
-                )}
-              </button>
-            </div>
-
-            <label className="field">
-              <span>Configurable Local Sourcing Command Template (Optional)</span>
-              <textarea
-                rows={4}
-                value={sourcingCommandTemplate}
-                onChange={(e) => setSourcingCommandTemplate(e.target.value)}
-              />
-              <span className="muted-xs">
-                Placeholders: <code>{'{url}'}</code>, <code>{'{outputDir}'}</code>,{' '}
-                <code>{'{artist}'}</code>, <code>{'{title}'}</code>, <code>{'{safeName}'}</code>.
-                <button
-                  type="button"
-                  className="link-inline"
-                  onClick={() => setSourcingCommandTemplate(DEFAULT_YTDLP_TEMPLATE)}
-                >
-                  Reset to yt-dlp template
-                </button>
-              </span>
-            </label>
+            ) : null}
           </div>
         </div>
 

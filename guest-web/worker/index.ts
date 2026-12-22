@@ -86,6 +86,7 @@ interface PushDispatchSummary {
   sent: number;
   failed: number;
   lastStatus: number;
+  errorDetail?: string;
 }
 
 async function notifyGuestWebPush(
@@ -111,6 +112,7 @@ async function notifyGuestWebPush(
     let sent = 0;
     let failed = 0;
     let lastStatus = 0;
+    let errorDetail: string | undefined;
 
     for (const sub of rows) {
       const res = await sendWebPushNotification(sub, payload, pubKey, privJwk);
@@ -119,14 +121,21 @@ async function notifyGuestWebPush(
         sent += 1;
       } else {
         failed += 1;
+        errorDetail = res.errorDetail;
         if (res.gone) {
           await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
         }
       }
     }
-    return { subscriptions: rows.length, sent, failed, lastStatus };
-  } catch {
-    return { subscriptions: 0, sent: 0, failed: 1, lastStatus: 0 };
+    return { subscriptions: rows.length, sent, failed, lastStatus, errorDetail };
+  } catch (err) {
+    return {
+      subscriptions: 0,
+      sent: 0,
+      failed: 1,
+      lastStatus: 0,
+      errorDetail: err instanceof Error ? err.message : 'Push error',
+    };
   }
 }
 
@@ -515,65 +524,118 @@ export default {
         );
       }
 
-      // 1c. Ad-Free 30-Second Audio Preview Lookup (Deezer API primary + Apple iTunes fallback — 0 ads!)
+      // 1c. Pinpoint-Accurate Ad-Free 30-Second Audio Preview Lookup (Scored Deezer + Scored iTunes)
       if (path === '/api/preview' && request.method === 'GET') {
-        const raw = (url.searchParams.get('q') ?? '').trim().slice(0, 140);
+        const rawArtist = (url.searchParams.get('artist') ?? '').trim().slice(0, 80);
+        const rawTitle = (url.searchParams.get('title') ?? '').trim().slice(0, 100);
+        const raw = (url.searchParams.get('q') ?? `${rawArtist} ${rawTitle}`).trim().slice(0, 140);
         if (raw.length < 2) {
           return jsonResponse({ previewUrl: null });
         }
-        // Aggressively strip karaoke noise, parentheticals, channel suffixes ("| Sing King"), etc.
-        const cleanTerm = raw
-          .replace(/\|.*$/g, ' ')
-          .replace(/\(.*?\)|\[.*?\]/g, ' ')
-          .replace(
-            /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher|acoustic|male|female|duet)\b/gi,
-            ' '
-          )
-          .replace(/[•–—-]+/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
 
-        const queryTerm = cleanTerm.length >= 2 ? cleanTerm : raw;
+        const stripNoise = (s: string) =>
+          s
+            .replace(/\|.*$/g, ' ')
+            .replace(/\(.*?\)|\[.*?\]/g, ' ')
+            .replace(
+              /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher|acoustic|male|female|duet|on screen)\b/gi,
+              ' '
+            )
+            .replace(/[•–—-]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
 
-        // Try Deezer Public Search API first (super fast, 30s MP3 preview, ~99% hit rate!)
-        try {
-          const dzRes = await fetch(
-            `https://api.deezer.com/search?q=${encodeURIComponent(queryTerm)}&limit=1`
-          );
-          if (dzRes.ok) {
-            const dzData = (await dzRes.json()) as {
-              data?: Array<{
-                preview?: string;
-                title?: string;
-                artist?: { name?: string };
-                album?: { cover_medium?: string };
-              }>;
-            };
-            const hit = dzData.data?.[0];
-            if (hit?.preview) {
-              return jsonResponse(
-                {
-                  previewUrl: hit.preview,
-                  trackName: hit.title ?? '',
-                  artistName: hit.artist?.name ?? '',
-                  artworkUrl: hit.album?.cover_medium ?? '',
-                  source: 'deezer',
-                },
-                200,
-                { 'Cache-Control': 'public, max-age=1800' }
-              );
+        const cleanArtist = stripNoise(rawArtist);
+        const cleanTitle = stripNoise(rawTitle);
+        const normArtist = normalizeForSearch(cleanArtist);
+        const normTitle = normalizeForSearch(cleanTitle);
+        const queryTerm = stripNoise(raw) || raw;
+
+        const scoreHit = (candArtist: string, candTitle: string): number => {
+          const ca = normalizeForSearch(candArtist);
+          const ct = normalizeForSearch(candTitle);
+          let score = 0;
+          if (normTitle) {
+            if (ct === normTitle) score += 60;
+            else if (ct.startsWith(normTitle) || normTitle.startsWith(ct)) score += 38;
+            else if (ct.includes(normTitle)) score += 22;
+            else {
+              const words = normTitle.split(' ').filter((w) => w.length > 2);
+              const hits = words.filter((w) => ct.includes(w)).length;
+              score += words.length > 0 ? Math.round((hits / words.length) * 24) : 0;
             }
           }
-        } catch {
-          // fall through to iTunes
+          if (normArtist) {
+            if (ca === normArtist) score += 60;
+            else if (ca.includes(normArtist) || normArtist.includes(ca)) score += 42;
+            else {
+              const words = normArtist.split(' ').filter((w) => w.length > 2);
+              const hits = words.filter((w) => ca.includes(w)).length;
+              score += words.length > 0 ? Math.round((hits / words.length) * 24) : 0;
+            }
+          }
+          if (/\b(karaoke|tribute|cover|made famous|in the style|ringtone|lullaby)\b/i.test(`${candArtist} ${candTitle}`)) {
+            score -= 50;
+          }
+          if (/\b(remix|sped up|slowed|nightcore|8d)\b/i.test(candTitle) && !/remix/i.test(rawTitle)) {
+            score -= 22;
+          }
+          return score;
+        };
+
+        const deezerQueries =
+          cleanArtist && cleanTitle
+            ? [`artist:"${cleanArtist}" track:"${cleanTitle}"`, `${cleanArtist} ${cleanTitle}`]
+            : [queryTerm];
+
+        for (const dq of deezerQueries) {
+          try {
+            const dzRes = await fetch(
+              `https://api.deezer.com/search?q=${encodeURIComponent(dq)}&limit=6`
+            );
+            if (dzRes.ok) {
+              const dzData = (await dzRes.json()) as {
+                data?: Array<{
+                  preview?: string;
+                  title?: string;
+                  artist?: { name?: string };
+                  album?: { cover_medium?: string };
+                }>;
+              };
+              const list = (dzData.data ?? []).filter((d) => Boolean(d.preview));
+              if (list.length > 0) {
+                list.sort(
+                  (a, b) =>
+                    scoreHit(b.artist?.name ?? '', b.title ?? '') -
+                    scoreHit(a.artist?.name ?? '', a.title ?? '')
+                );
+                const hit = list[0];
+                if (!normArtist || !normTitle || scoreHit(hit.artist?.name ?? '', hit.title ?? '') >= 35) {
+                  return jsonResponse(
+                    {
+                      previewUrl: hit.preview,
+                      trackName: hit.title ?? '',
+                      artistName: hit.artist?.name ?? '',
+                      artworkUrl: hit.album?.cover_medium ?? '',
+                      source: 'deezer',
+                    },
+                    200,
+                    { 'Cache-Control': 'public, max-age=1800' }
+                  );
+                }
+              }
+            }
+          } catch {
+            // fall through
+          }
         }
 
-        // Fallback: Apple iTunes Search API
+        // Fallback: Apple iTunes Search API (scored top 6)
         try {
           const itunesRes = await fetch(
             `https://itunes.apple.com/search?term=${encodeURIComponent(
               queryTerm
-            )}&media=music&entity=song&limit=1`
+            )}&media=music&entity=song&limit=6`
           );
           if (itunesRes.ok) {
             const data = (await itunesRes.json()) as {
@@ -584,8 +646,14 @@ export default {
                 artworkUrl100?: string;
               }>;
             };
-            const hit = data.results?.[0];
-            if (hit?.previewUrl) {
+            const list = (data.results ?? []).filter((d) => Boolean(d.previewUrl));
+            if (list.length > 0) {
+              list.sort(
+                (a, b) =>
+                  scoreHit(b.artistName ?? '', b.trackName ?? '') -
+                  scoreHit(a.artistName ?? '', a.trackName ?? '')
+              );
+              const hit = list[0];
               return jsonResponse(
                 {
                   previewUrl: hit.previewUrl,

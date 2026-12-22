@@ -145,9 +145,14 @@ export interface AudioPreviewResult {
 
 export async function fetchAdFreePreview(
   gigId: string,
-  query: string
+  query: string,
+  artist?: string,
+  title?: string
 ): Promise<AudioPreviewResult> {
-  const res = await fetch(apiUrl('/api/preview', gigId, { q: query.trim() }));
+  const params: Record<string, string> = { q: query.trim() };
+  if (artist?.trim()) params.artist = artist.trim();
+  if (title?.trim()) params.title = title.trim();
+  const res = await fetch(apiUrl('/api/preview', gigId, params));
   if (!res.ok) return { previewUrl: null };
   return (await res.json()) as AudioPreviewResult;
 }

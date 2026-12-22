@@ -18,6 +18,7 @@ export interface DjSettings {
   libraryFolders: string[];
   watchedRequestsDir: string;
   sourcingCommandTemplate: string;
+  downloadFilenamePattern: string;
   playNotificationSound: boolean;
   autoSyncFolders: boolean;
   minimizeToTray: boolean;
@@ -41,6 +42,7 @@ const DEFAULT_SETTINGS: DjSettings = {
   watchedRequestsDir: '',
   sourcingCommandTemplate:
     'yt-dlp --compat-options no-certifi -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
+  downloadFilenamePattern: '{artist} - {title} [Karaoke]',
   playNotificationSound: true,
   autoSyncFolders: true,
   minimizeToTray: true,

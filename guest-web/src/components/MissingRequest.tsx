@@ -139,7 +139,7 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
     try {
       const cleaned = cleanYouTubeKaraokeTitle(item.title, item.channel);
       const q = `${cleaned.artist} ${cleaned.title}`.trim() || item.title;
-      const res = await fetchAdFreePreview(gigId, q);
+      const res = await fetchAdFreePreview(gigId, q, cleaned.artist, cleaned.title);
       if (!res.previewUrl) {
         // Auto-fallback to 20s video clip if no audio sample exists
         setAudioLoadingId(null);

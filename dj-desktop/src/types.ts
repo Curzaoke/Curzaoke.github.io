@@ -14,6 +14,7 @@ export interface DjSettings {
   libraryFolders: string[];
   watchedRequestsDir: string;
   sourcingCommandTemplate: string;
+  downloadFilenamePattern: string;
   playNotificationSound: boolean;
   autoSyncFolders: boolean;
   minimizeToTray: boolean;
