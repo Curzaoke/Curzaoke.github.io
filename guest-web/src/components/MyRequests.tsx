@@ -9,16 +9,19 @@ import {
   Bell,
   BellRing,
   BellOff,
+  RotateCcw,
 } from 'lucide-react';
 import type { SongRequestDoc } from '@karaoke-desk/shared';
 
 interface MyRequestsProps {
   requests: SongRequestDoc[];
+  acceptingRequests: boolean;
   stageAlertsEnabled: boolean;
   browserNotifPermission: NotificationPermission | 'unsupported';
   onEnableStageAlerts: () => Promise<void>;
   onDisableStageAlerts: () => void;
   onCancel: (requestId: string) => Promise<void>;
+  onReRequest: (req: SongRequestDoc) => Promise<void>;
 }
 
 const STATUS_META: Record<
@@ -60,11 +63,13 @@ const STATUS_META: Record<
 
 export const MyRequests: React.FC<MyRequestsProps> = ({
   requests,
+  acceptingRequests,
   stageAlertsEnabled,
   browserNotifPermission,
   onEnableStageAlerts,
   onDisableStageAlerts,
   onCancel,
+  onReRequest,
 }) => {
   const alertCard = (
     <div className={`stage-alert-banner ${stageAlertsEnabled ? 'active' : ''}`}>
@@ -127,7 +132,16 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
     <div className="stack-md">
       {alertCard}
       {requests.map((req) => {
-        const meta = STATUS_META[req.status] ?? STATUS_META.pending;
+        const isMissedStage =
+          req.status === 'declined' && Boolean(req.djNote?.startsWith('MISSED_STAGE::'));
+        const meta = isMissedStage
+          ? {
+              label: 'Missed Your Turn on Stage',
+              className: 'pill-amber',
+              icon: <Clock size={13} />,
+            }
+          : (STATUS_META[req.status] ?? STATUS_META.pending);
+        const cleanDjNote = req.djNote?.replace(/^MISSED_STAGE::/, '') ?? '';
         const pos = req.queuePosition;
         return (
           <div
@@ -171,9 +185,22 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
               </div>
             ) : null}
 
-            {req.djNote ? (
+            {cleanDjNote ? (
               <div className="dj-note-box">
-                <strong>DJ Note:</strong> {req.djNote}
+                <strong>DJ Note:</strong> {cleanDjNote}
+              </div>
+            ) : null}
+
+            {isMissedStage ? (
+              <div style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-full"
+                  disabled={!acceptingRequests}
+                  onClick={() => onReRequest(req)}
+                >
+                  <RotateCcw size={15} /> Re-Request This Song
+                </button>
               </div>
             ) : null}
           </div>

@@ -6,7 +6,7 @@ import {
   Play,
   Square,
   RotateCcw,
-  Film,
+  Volume2,
   GripVertical,
   Send,
   FolderOpen,
@@ -53,22 +53,22 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadedPathById, setDownloadedPathById] = useState<Record<string, string>>({});
 
-  // Ad-free 20s karaoke video preview
+  // Fast ad-free 20s karaoke audio preview
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewStreamUrl, setPreviewStreamUrl] = useState<string | null>(null);
   const [previewStartSec, setPreviewStartSec] = useState(30);
   const [previewElapsed, setPreviewElapsed] = useState(0);
   const [previewEnded, setPreviewEnded] = useState(false);
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const SNIPPET_SECONDS = 20;
 
   const stopPreview = () => {
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.removeAttribute('src');
-      videoRef.current.load();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
     setPreviewId(null);
     setPreviewStreamUrl(null);
@@ -372,36 +372,38 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
 
                   {isPrev && previewStreamUrl ? (
                     <div className="tubechop-box">
-                      <video
-                        ref={videoRef}
+                      <audio
+                        ref={audioRef}
                         src={previewStreamUrl}
-                        className="tubechop-video"
-                        playsInline
                         autoPlay
                         onLoadedMetadata={(e) => {
-                          const v = e.currentTarget;
-                          const start = v.duration > 45 ? previewStartSec : 0;
+                          const a = e.currentTarget;
+                          const start = a.duration > 45 ? previewStartSec : 0;
                           setPreviewStartSec(start);
-                          v.currentTime = start;
-                          v.play().catch(() => {});
+                          a.currentTime = start;
+                          a.play().catch(() => {});
                         }}
                         onTimeUpdate={(e) => {
-                          const v = e.currentTarget;
-                          const elapsed = Math.max(0, v.currentTime - previewStartSec);
+                          const a = e.currentTarget;
+                          const elapsed = Math.max(0, a.currentTime - previewStartSec);
                           if (elapsed >= SNIPPET_SECONDS) {
-                            v.pause();
+                            a.pause();
                             setPreviewElapsed(SNIPPET_SECONDS);
                             setPreviewEnded(true);
                           } else {
                             setPreviewElapsed(elapsed);
                           }
                         }}
+                        onError={() => {
+                          setYtError('Could not stream audio — try clicking again or open on YouTube.');
+                          stopPreview();
+                        }}
                       />
                       <div className="tubechop-bar">
                         <div className="tubechop-meta">
                           <span className="label-inline">
-                            <Film size={12} className="text-accent" />
-                            Ad-Free Karaoke Preview • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
+                            <Volume2 size={13} className="text-accent" />
+                            Fast Karaoke Audio • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
                           </span>
                           <div className="btn-row">
                             {previewEnded ? (
@@ -409,12 +411,12 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
                                 type="button"
                                 className="btn btn-secondary btn-xs"
                                 onClick={() => {
-                                  const v = videoRef.current;
-                                  if (!v) return;
-                                  v.currentTime = previewStartSec;
+                                  const a = audioRef.current;
+                                  if (!a) return;
+                                  a.currentTime = previewStartSec;
                                   setPreviewElapsed(0);
                                   setPreviewEnded(false);
-                                  v.play().catch(() => {});
+                                  a.play().catch(() => {});
                                 }}
                               >
                                 <RotateCcw size={11} /> Replay

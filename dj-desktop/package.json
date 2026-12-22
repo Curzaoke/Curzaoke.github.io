@@ -38,6 +38,7 @@
   "build": {
     "appId": "com.curzaoke.collection",
     "productName": "Curzaoke Collection",
+    "compression": "maximum",
     "electronVersion": "35.7.5",
     "npmRebuild": false,
     "directories": {

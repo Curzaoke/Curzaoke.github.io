@@ -66,51 +66,120 @@ function parseCommandTokens(template: string): string[] {
   return tokens;
 }
 
+export interface DirectKaraokeAudioResult {
+  streamUrl: string;
+  title: string;
+  durationSec: number;
+}
+
+const directAudioCache = new Map<string, { value: DirectKaraokeAudioResult; expiresAt: number }>();
+
 /**
- * Extracts a direct, ad-free MP4 stream URL for instant playback inside the
- * DJ desktop app's native <video> player (0 YouTube ads, starts at 0:30 for 20s).
+ * Keeps userData/preview-cache lean (<20 files, <2 hours old) so months of gigs
+ * never bloat the DJ's laptop drive.
  */
-export async function getDirectKaraokeStreamUrl(youtubeUrl: string): Promise<string> {
+export async function prunePreviewCache(maxFiles = 20, maxAgeMs = 2 * 60 * 60 * 1000): Promise<void> {
+  try {
+    const cacheDir = getPreviewCacheDir();
+    const entries = await fs.readdir(cacheDir);
+    const now = Date.now();
+    const stats: Array<{ fullPath: string; mtimeMs: number }> = [];
+    for (const name of entries) {
+      const fullPath = path.join(cacheDir, name);
+      try {
+        const st = await fs.stat(fullPath);
+        if (!st.isFile()) continue;
+        if (now - st.mtimeMs > maxAgeMs) {
+          await fs.unlink(fullPath).catch(() => {});
+        } else {
+          stats.push({ fullPath, mtimeMs: st.mtimeMs });
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (stats.length > maxFiles) {
+      stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const toRemove = stats.slice(0, stats.length - maxFiles);
+      await Promise.all(toRemove.map((f) => fs.unlink(f.fullPath).catch(() => {})));
+    }
+  } catch {
+    // ignore if cache dir does not exist yet
+  }
+}
+
+/**
+ * Extracts a direct, ultra-fast AUDIO-ONLY ad-free karaoke stream URL for instant
+ * playback inside the DJ desktop app's native <audio> player (0 YouTube ads,
+ * tiny bandwidth, starts at 0:30 for 20s).
+ */
+export async function getDirectKaraokeStreamUrl(
+  youtubeUrl: string
+): Promise<DirectKaraokeAudioResult> {
+  const cleanUrl = youtubeUrl.trim();
+  const cached = directAudioCache.get(cleanUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const status = await checkYtDlpStatus();
   if (!status.installed || !status.executablePath) {
-    throw new Error('Install yt-dlp automatically in Settings first for ad-free video previews.');
+    throw new Error('Install yt-dlp automatically in Settings first for ad-free karaoke previews.');
   }
   const nodeShim = await ensureElectronNodeShim();
 
-  return new Promise<string>((resolve, reject) => {
+  const result = await new Promise<DirectKaraokeAudioResult>((resolve, reject) => {
     execFile(
       status.executablePath,
       [
         '--compat-options',
         'no-certifi',
         '--no-warnings',
+        '--no-playlist',
         '--js-runtimes',
         `node:${nodeShim}`,
         '-f',
-        '18/b[ext=mp4]/b',
-        '-g',
-        youtubeUrl,
+        '140/139/18/ba[ext=m4a]/ba/b',
+        '--print',
+        '%(duration)s',
+        '--print',
+        '%(title)s',
+        '--get-url',
+        cleanUrl,
       ],
-      { windowsHide: true, timeout: 25_000 },
+      { windowsHide: true, timeout: 22_000 },
       (err, stdout, stderr) => {
         if (err) {
           return reject(new Error((stderr || err.message).toString().slice(0, 220)));
         }
-        const streamUrl = (stdout ?? '').toString().trim().split(/\r?\n/)[0]?.trim() || '';
-        if (!streamUrl.startsWith('http')) {
-          return reject(new Error('Could not resolve direct karaoke video stream.'));
+        const lines = (stdout ?? '')
+          .toString()
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const streamUrl = lines.find((l) => l.startsWith('http')) || '';
+        if (!streamUrl) {
+          return reject(new Error('Could not resolve direct karaoke audio stream.'));
         }
-        resolve(streamUrl);
+        const durationRaw = Number(lines[0]);
+        const durationSec = Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : 180;
+        const title = lines.length >= 3 && !lines[1].startsWith('http') ? lines[1] : '';
+        resolve({ streamUrl, title, durationSec });
       }
     );
   });
+
+  directAudioCache.set(cleanUrl, {
+    value: result,
+    expiresAt: Date.now() + 15 * 60 * 1000,
+  });
+  return result;
 }
 
 /**
- * Downloads a karaoke track into userData/preview-cache/{videoId}.mp4 (using
- * verified format 18 MP4) and, if ffmpeg is available, trims a tiny 20s TubeChop
- * clip (0:30 -> 0:50). Also caches the full format-18 MP4 locally so if the guest
- * requests that track, moving it to VirtualDJ is instant!
+ * Downloads a tiny AUDIO-ONLY karaoke preview (~0.9–1.2 MB m4a instead of 5+ MB video!)
+ * into userData/preview-cache/{videoId}.m4a so guest previews upload to Cloudflare KV
+ * 4-5x faster and use minimal memory & bandwidth.
  */
 export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
   buffer: Buffer;
@@ -123,29 +192,27 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
 
   const cacheDir = getPreviewCacheDir();
   await fs.mkdir(cacheDir, { recursive: true });
-  const fullMp4Path = path.join(cacheDir, `${videoId}.mp4`);
-  const trimmedPath = path.join(cacheDir, `${videoId}_clip.mp4`);
+  const audioPath = path.join(cacheDir, `${videoId}.m4a`);
+  const trimmedPath = path.join(cacheDir, `${videoId}_clip.m4a`);
 
-  // Check if trimmed clip already cached
   try {
     const existingTrim = await fs.readFile(trimmedPath);
-    if (existingTrim.byteLength > 10_000) {
+    if (existingTrim.byteLength > 8_000) {
       return { buffer: existingTrim, isTrimmed: true };
     }
   } catch {
     // not cached yet
   }
 
-  // Download full format-18 MP4 if not already in local cache
-  let hasFull = false;
+  let hasAudio = false;
   try {
-    const st = await fs.stat(fullMp4Path);
-    if (st.size > 50_000) hasFull = true;
+    const st = await fs.stat(audioPath);
+    if (st.size > 20_000) hasAudio = true;
   } catch {
-    hasFull = false;
+    hasAudio = false;
   }
 
-  if (!hasFull) {
+  if (!hasAudio) {
     const nodeShim = await ensureElectronNodeShim();
     await new Promise<void>((resolve, reject) => {
       execFile(
@@ -154,17 +221,18 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
           '--compat-options',
           'no-certifi',
           '--no-warnings',
+          '--no-playlist',
           '--js-runtimes',
           `node:${nodeShim}`,
           '-f',
-          '18/b[ext=mp4]/b',
+          '139/140/18/ba[ext=m4a]/ba',
           '--max-filesize',
-          '17M',
+          '8M',
           '-o',
-          fullMp4Path,
+          audioPath,
           `https://www.youtube.com/watch?v=${videoId}`,
         ],
-        { windowsHide: true, timeout: 45_000 },
+        { windowsHide: true, timeout: 35_000 },
         (err, _stdout, stderr) => {
           if (err) {
             return reject(new Error((stderr || err.message).toString().slice(0, 200)));
@@ -175,7 +243,6 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
     });
   }
 
-  // If ffmpeg is installed, slice a tiny 20s TubeChop clip (0:30 -> 0:50) for super fast upload
   if (status.hasFfmpeg) {
     try {
       await new Promise<void>((resolve, reject) => {
@@ -186,7 +253,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
             '-ss',
             '30',
             '-i',
-            fullMp4Path,
+            audioPath,
             '-t',
             '20',
             '-c',
@@ -195,23 +262,22 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
             '+faststart',
             trimmedPath,
           ],
-          { windowsHide: true, timeout: 15_000 },
+          { windowsHide: true, timeout: 12_000 },
           (err) => (err ? reject(err) : resolve())
         );
       });
       const clipBuf = await fs.readFile(trimmedPath);
-      if (clipBuf.byteLength > 10_000) {
+      if (clipBuf.byteLength > 8_000) {
+        prunePreviewCache().catch(() => {});
         return { buffer: clipBuf, isTrimmed: true };
       }
     } catch {
-      // fall back to full format-18 mp4
+      // fall back to full tiny m4a audio
     }
   }
 
-  const fullBuf = await fs.readFile(fullMp4Path);
-  if (fullBuf.byteLength > 17.5 * 1024 * 1024) {
-    throw new Error('Video is larger than the 17 MB preview limit (install ffmpeg for tiny 20s clips).');
-  }
+  const fullBuf = await fs.readFile(audioPath);
+  prunePreviewCache().catch(() => {});
   return { buffer: fullBuf, isTrimmed: false };
 }
 

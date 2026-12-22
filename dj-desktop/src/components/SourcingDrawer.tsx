@@ -13,7 +13,7 @@ import {
   Play,
   Square,
   RotateCcw,
-  Film,
+  Volume2,
 } from 'lucide-react';
 import type { YouTubeSearchResult } from '@karaoke-desk/shared';
 import type { ResolvedRequest } from '../types';
@@ -49,15 +49,15 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
   const [previewElapsed, setPreviewElapsed] = useState(0);
   const [previewEnded, setPreviewEnded] = useState(false);
   const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const SNIPPET_SECONDS = 20;
 
   const stopPreview = () => {
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.removeAttribute('src');
-      videoRef.current.load();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
     setPreviewKey(null);
     setPreviewStreamUrl(null);
@@ -88,7 +88,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
       setSearchError(
         err instanceof Error
           ? err.message
-          : 'Could not load ad-free karaoke snippet — check yt-dlp in Settings.'
+          : 'Could not load ad-free karaoke audio — check yt-dlp in Settings.'
       );
     } finally {
       setLoadingPreviewKey(null);
@@ -96,12 +96,12 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
   };
 
   const handleReplaySnippet = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.currentTime = previewStartSec;
+    const a = audioRef.current;
+    if (!a) return;
+    a.currentTime = previewStartSec;
     setPreviewElapsed(0);
     setPreviewEnded(false);
-    v.play().catch(() => {});
+    a.play().catch(() => {});
   };
 
   useEffect(() => {
@@ -291,36 +291,38 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
               </div>
               {previewKey === 'guest-url' && previewStreamUrl ? (
                 <div className="tubechop-box" style={{ marginTop: 10 }}>
-                  <video
-                    ref={videoRef}
+                  <audio
+                    ref={audioRef}
                     src={previewStreamUrl}
-                    className="tubechop-video"
-                    playsInline
                     autoPlay
                     onLoadedMetadata={(e) => {
-                      const v = e.currentTarget;
-                      const start = v.duration > 45 ? previewStartSec : 0;
+                      const a = e.currentTarget;
+                      const start = a.duration > 45 ? previewStartSec : 0;
                       setPreviewStartSec(start);
-                      v.currentTime = start;
-                      v.play().catch(() => {});
+                      a.currentTime = start;
+                      a.play().catch(() => {});
                     }}
                     onTimeUpdate={(e) => {
-                      const v = e.currentTarget;
-                      const elapsed = Math.max(0, v.currentTime - previewStartSec);
+                      const a = e.currentTarget;
+                      const elapsed = Math.max(0, a.currentTime - previewStartSec);
                       if (elapsed >= SNIPPET_SECONDS) {
-                        v.pause();
+                        a.pause();
                         setPreviewElapsed(SNIPPET_SECONDS);
                         setPreviewEnded(true);
                       } else {
                         setPreviewElapsed(elapsed);
                       }
                     }}
+                    onError={() => {
+                      setSearchError('Audio stream blocked or expired — try clicking again or open on YouTube.');
+                      stopPreview();
+                    }}
                   />
                   <div className="tubechop-bar">
                     <div className="tubechop-meta">
                       <span className="label-inline">
-                        <Film size={12} className="text-accent" />
-                        Ad-Free Karaoke Snippet • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
+                        <Volume2 size={13} className="text-accent" />
+                        Fast Karaoke Audio • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
                       </span>
                       <div className="btn-row">
                         {previewEnded ? (
@@ -337,7 +339,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                           className="btn btn-secondary btn-xs"
                           onClick={stopPreview}
                         >
-                          <Square size={11} /> Close
+                          <Square size={11} /> Stop
                         </button>
                       </div>
                     </div>
@@ -489,36 +491,38 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
 
                   {isPreviewing && previewStreamUrl ? (
                     <div className="tubechop-box">
-                      <video
-                        ref={videoRef}
+                      <audio
+                        ref={audioRef}
                         src={previewStreamUrl}
-                        className="tubechop-video"
-                        playsInline
                         autoPlay
                         onLoadedMetadata={(e) => {
-                          const v = e.currentTarget;
-                          const start = v.duration > 45 ? previewStartSec : 0;
+                          const a = e.currentTarget;
+                          const start = a.duration > 45 ? previewStartSec : 0;
                           setPreviewStartSec(start);
-                          v.currentTime = start;
-                          v.play().catch(() => {});
+                          a.currentTime = start;
+                          a.play().catch(() => {});
                         }}
                         onTimeUpdate={(e) => {
-                          const v = e.currentTarget;
-                          const elapsed = Math.max(0, v.currentTime - previewStartSec);
+                          const a = e.currentTarget;
+                          const elapsed = Math.max(0, a.currentTime - previewStartSec);
                           if (elapsed >= SNIPPET_SECONDS) {
-                            v.pause();
+                            a.pause();
                             setPreviewElapsed(SNIPPET_SECONDS);
                             setPreviewEnded(true);
                           } else {
                             setPreviewElapsed(elapsed);
                           }
                         }}
+                        onError={() => {
+                          setSearchError('Audio stream could not load — try again or open on YouTube.');
+                          stopPreview();
+                        }}
                       />
                       <div className="tubechop-bar">
                         <div className="tubechop-meta">
                           <span className="label-inline">
-                            <Film size={12} className="text-accent" />
-                            Ad-Free Karaoke Clip • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
+                            <Volume2 size={13} className="text-accent" />
+                            Fast Karaoke Audio • {Math.floor(previewElapsed)}s / {SNIPPET_SECONDS}s
                           </span>
                           <div className="btn-row">
                             {previewEnded ? (

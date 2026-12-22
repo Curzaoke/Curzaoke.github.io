@@ -158,6 +158,7 @@ export interface KaraokeDesktopApi {
     artist?: string;
   }) => Promise<void>;
   moveDockPill: (x: number, y: number) => void;
+  resizeDockPill: (size: number, corner: string) => void;
   openDockPillMenu: () => void;
   setDockContentHeight: (heightPx: number) => Promise<void>;
   onVdjDockModeChanged: (

@@ -9,7 +9,6 @@ import {
   Play,
   Square,
   RotateCcw,
-  Film,
   Info,
   Volume2,
 } from 'lucide-react';
@@ -54,8 +53,8 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   const [audioLoadingId, setAudioLoadingId] = useState<string | null>(null);
   const [audioProgress, setAudioProgress] = useState(0);
 
-  // Optional 20s karaoke lyrics video snippet from DJ booth
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Fast audio-only karaoke clip from DJ booth (actual YouTube karaoke audio, 4x faster than video!)
+  const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [snippetUrl, setSnippetUrl] = useState<string | null>(null);
   const [snippetIsTrimmed, setSnippetIsTrimmed] = useState(false);
@@ -81,10 +80,10 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
     setAudioLoadingId(null);
     setAudioProgress(0);
 
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.removeAttribute('src');
-      videoRef.current.load();
+    if (clipAudioRef.current) {
+      clipAudioRef.current.pause();
+      clipAudioRef.current.removeAttribute('src');
+      clipAudioRef.current.load();
     }
     setPlayingVideoId(null);
     setSnippetUrl(null);
@@ -196,12 +195,12 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
   };
 
   const handleReplayClip = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.currentTime = snippetStartSec;
+    const a = clipAudioRef.current;
+    if (!a) return;
+    a.currentTime = snippetStartSec;
     setSnippetElapsed(0);
     setSnippetEnded(false);
-    v.play().catch(() => {});
+    a.play().catch(() => {});
   };
 
   const handleSelectYouTubeResult = (item: YouTubeSearchResult) => {
@@ -327,16 +326,16 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                       className={`btn btn-sm ${isPlaying ? 'btn-secondary' : 'btn-ghost-solid'}`}
                       onClick={() => handleToggleKaraokeClip(item)}
                       disabled={isLoadingPreview}
-                      title="Check 20s karaoke lyrics video clip"
+                      title="Hear 20s audio directly from this karaoke track"
                     >
                       {isLoadingPreview ? (
                         <Loader2 size={14} className="spin" />
                       ) : isPlaying ? (
                         <Square size={13} />
                       ) : (
-                        <Film size={14} />
+                        <Volume2 size={14} />
                       )}
-                      {isLoadingPreview ? 'Clipping…' : isPlaying ? 'Stop Video' : 'Video'}
+                      {isLoadingPreview ? 'Loading…' : isPlaying ? 'Stop' : 'Karaoke Audio'}
                     </button>
 
                     <button
@@ -368,34 +367,31 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                   {isLoadingPreview ? (
                     <div className="tubechop-loading">
                       <Loader2 size={14} className="spin text-gold" />
-                      <span>Preparing ad-free 20s karaoke lyrics clip…</span>
+                      <span>Grabbing fast ad-free karaoke audio clip…</span>
                     </div>
                   ) : null}
 
                   {isPlaying && snippetUrl ? (
                     <div className="tubechop-box">
-                      <video
-                        ref={videoRef}
+                      <audio
+                        ref={clipAudioRef}
                         src={snippetUrl}
-                        className="tubechop-video"
-                        playsInline
                         autoPlay
-                        controls={false}
                         onLoadedMetadata={(e) => {
-                          const v = e.currentTarget;
-                          const start = !snippetIsTrimmed && v.duration > 42 ? 30 : 0;
+                          const a = e.currentTarget;
+                          const start = !snippetIsTrimmed && a.duration > 42 ? 30 : 0;
                           setSnippetStartSec(start);
-                          v.currentTime = start;
-                          v.play()
+                          a.currentTime = start;
+                          a.play()
                             .then(() => setNeedsTapToPlay(false))
                             .catch(() => setNeedsTapToPlay(true));
                         }}
                         onPlay={() => setNeedsTapToPlay(false)}
                         onTimeUpdate={(e) => {
-                          const v = e.currentTarget;
-                          const elapsed = Math.max(0, v.currentTime - snippetStartSec);
+                          const a = e.currentTarget;
+                          const elapsed = Math.max(0, a.currentTime - snippetStartSec);
                           if (elapsed >= SNIPPET_SECONDS) {
-                            v.pause();
+                            a.pause();
                             setSnippetElapsed(SNIPPET_SECONDS);
                             setSnippetEnded(true);
                           } else {
@@ -410,8 +406,8 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
                       <div className="tubechop-bar">
                         <div className="tubechop-meta">
                           <span className="label-inline">
-                            <Film size={13} className="text-gold" />
-                            Ad-Free Karaoke Clip • {Math.floor(snippetElapsed)}s / {SNIPPET_SECONDS}s
+                            <Volume2 size={13} className="text-gold" />
+                            Karaoke Track Audio • {Math.floor(snippetElapsed)}s / {SNIPPET_SECONDS}s
                           </span>
                           <div className="tubechop-actions">
                             {needsTapToPlay ? (

@@ -34,6 +34,7 @@ import { searchYouTubeKaraoke } from './youtubeSearch';
 import {
   getDirectKaraokeStreamUrl,
   prepareKaraokeSnippetForGuest,
+  prunePreviewCache,
   runConfigurableSourcingHook,
 } from './sourcingHook';
 import {
@@ -455,8 +456,23 @@ function renderDockPillHtml(): string {
     0% { transform: scale(0.85); opacity: 0.9; }
     100% { transform: scale(1.75); opacity: 0; }
   }
+  /* Invisible corner resize hotspots (avoids Windows DWM titlebar caption leak!) */
+  .rz {
+    position: fixed;
+    width: 18px;
+    height: 18px;
+    z-index: 9;
+  }
+  .rz-se { right: 0; bottom: 0; cursor: nwse-resize; }
+  .rz-nw { left: 0; top: 0; cursor: nwse-resize; }
+  .rz-ne { right: 0; top: 0; cursor: nesw-resize; }
+  .rz-sw { left: 0; bottom: 0; cursor: nesw-resize; }
 </style></head>
 <body class="${pending > 0 ? 'has-pending' : ''}">
+  <div class="rz rz-nw" data-corner="nw" title="Drag corner to resize"></div>
+  <div class="rz rz-ne" data-corner="ne" title="Drag corner to resize"></div>
+  <div class="rz rz-sw" data-corner="sw" title="Drag corner to resize"></div>
+  <div class="rz rz-se" data-corner="se" title="Drag corner to resize"></div>
   <div class="pick-stage" id="pickStage" title="Click: Open/Hide Curzaoke • Drag: Move • Drag Corners: Resize • Right-Click: Options">
     <div class="pick-aura"></div>
     ${cachedPickDataUrl ? `<img class="pick-img" src="${cachedPickDataUrl}" />` : ''}
@@ -466,13 +482,26 @@ function renderDockPillHtml(): string {
     const stage = document.getElementById('pickStage');
     let down = false;
     let dragging = false;
+    let resizingCorner = null;
     let startScreenX = 0;
     let startScreenY = 0;
+    let startSize = window.innerWidth;
     let offsetX = 0;
     let offsetY = 0;
 
+    document.querySelectorAll('.rz').forEach((el) => {
+      el.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        resizingCorner = el.dataset.corner;
+        startScreenX = e.screenX;
+        startScreenY = e.screenY;
+        startSize = window.innerWidth;
+      });
+    });
+
     stage.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || resizingCorner) return;
       down = true;
       dragging = false;
       startScreenX = e.screenX;
@@ -482,6 +511,17 @@ function renderDockPillHtml(): string {
     });
 
     window.addEventListener('mousemove', (e) => {
+      if (resizingCorner && window.karaokeApi) {
+        const dx = e.screenX - startScreenX;
+        const dy = e.screenY - startScreenY;
+        let delta = 0;
+        if (resizingCorner === 'se') delta = Math.max(dx, dy);
+        else if (resizingCorner === 'nw') delta = Math.max(-dx, -dy);
+        else if (resizingCorner === 'ne') delta = Math.max(dx, -dy);
+        else if (resizingCorner === 'sw') delta = Math.max(-dx, dy);
+        window.karaokeApi.resizeDockPill(Math.round(startSize + delta), resizingCorner);
+        return;
+      }
       if (!down) return;
       const dx = Math.abs(e.screenX - startScreenX);
       const dy = Math.abs(e.screenY - startScreenY);
@@ -494,6 +534,10 @@ function renderDockPillHtml(): string {
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (resizingCorner) {
+        resizingCorner = null;
+        return;
+      }
       if (!down) return;
       down = false;
       if (!dragging && e.button === 0 && window.karaokeApi) {
@@ -634,17 +678,15 @@ async function ensureDockPillWindow(): Promise<void> {
   dockPillWindow = new BrowserWindow({
     width: initialSize,
     height: initialSize,
-    minWidth: 68,
-    minHeight: 68,
-    maxWidth: 220,
-    maxHeight: 220,
     x: work.x + work.width - initialSize - 16,
     y: work.y + 18,
+    title: '',
     frame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: true,
+    resizable: false,
+    thickFrame: false,
     hasShadow: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -654,7 +696,6 @@ async function ensureDockPillWindow(): Promise<void> {
     },
   });
   dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
-  dockPillWindow.setAspectRatio(1);
 
   dockPillWindow.on('moved', () => {
     if (vdjDockActive && vdjDrawerOpen) {
@@ -1276,6 +1317,19 @@ function registerIpcHandlers(): void {
       positionDrawerAnchoredToPill();
     }
   });
+  ipcMain.on('dock:resizePill', (_e, nextSize: number, corner: string) => {
+    if (!dockPillWindow || dockPillWindow.isDestroyed()) return;
+    const clamped = Math.max(68, Math.min(220, Math.round(nextSize)));
+    const cur = dockPillWindow.getBounds();
+    if (clamped === cur.width) return;
+    const diff = clamped - cur.width;
+    const nextX = corner === 'nw' || corner === 'sw' ? cur.x - diff : cur.x;
+    const nextY = corner === 'nw' || corner === 'ne' ? cur.y - diff : cur.y;
+    dockPillWindow.setBounds({ x: Math.round(nextX), y: Math.round(nextY), width: clamped, height: clamped });
+    if (vdjDockActive && vdjDrawerOpen) {
+      positionDrawerAnchoredToPill();
+    }
+  });
   ipcMain.on('dock:openPillMenu', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const menu = Menu.buildFromTemplate([
@@ -1448,6 +1502,10 @@ function registerIpcHandlers(): void {
   );
 }
 
+// Keep V8 memory lean so VirtualDJ always has maximum headroom for video decks
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disable-renderer-backgrounding', 'false');
+
 // Ensure single instance so clicking the taskbar/desktop shortcut brings up the existing window
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -1481,8 +1539,15 @@ if (!gotLock) {
       }, 2500);
     }
 
-    // Unthrottled main-process keepalive so minimized/tray mode NEVER disconnects the booth relay!
+    // Prune stale preview cache files on startup & every 30 mins to keep disk usage tiny
+    prunePreviewCache().catch(() => {});
+    setInterval(() => prunePreviewCache().catch(() => {}), 30 * 60 * 1000);
+
+    // Unthrottled main-process keepalive ONLY when main window is hidden/minimized (avoids double-polling!)
     setInterval(async () => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+        return;
+      }
       const s = loadSettings();
       if (!s.cloudAppUrl.trim() || !loadDjAdminKey().trim()) return;
       try {

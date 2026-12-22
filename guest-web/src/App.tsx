@@ -447,6 +447,28 @@ export const App: React.FC = () => {
     showToast('Request cancelled.');
   };
 
+  const handleReRequest = async (req: SongRequestDoc) => {
+    try {
+      const created = await submitSongRequest(gigId, {
+        guestUid,
+        singerName: req.singerName,
+        songTitle: req.songTitle,
+        artist: req.artist,
+        trackId: req.trackId,
+        brand: req.brand,
+        inLibrary: req.inLibrary,
+        youtubeUrl: req.youtubeUrl,
+        youtubeTitle: req.youtubeTitle,
+        notes: req.notes || 'Re-requested after missing stage',
+        pin: savedPin,
+      });
+      setMyRequests((prev) => [created, ...prev]);
+      showToast(`Re-requested "${req.songTitle}" — back in the DJ inbox!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not re-request song right now.');
+    }
+  };
+
   const activePendingOrApproved = myRequests.filter(
     (r) => r.status === 'pending' || r.status === 'approved' || r.status === 'playing'
   ).length;
@@ -906,11 +928,13 @@ export const App: React.FC = () => {
         {tab === 'mine' ? (
           <MyRequests
             requests={myRequests}
+            acceptingRequests={acceptingRequests}
             stageAlertsEnabled={stageAlertsEnabled}
             browserNotifPermission={browserNotifPermission}
             onEnableStageAlerts={handleEnableStageAlerts}
             onDisableStageAlerts={handleDisableStageAlerts}
             onCancel={handleCancelRequest}
+            onReRequest={handleReRequest}
           />
         ) : null}
       </main>

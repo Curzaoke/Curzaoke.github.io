@@ -13,6 +13,7 @@ import {
   RefreshCw,
   MonitorPlay,
   BellRing,
+  UserX,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -21,6 +22,7 @@ interface QueuePageProps {
   historyRequests: ResolvedRequest[];
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
   onCallSinger: (req: ResolvedRequest) => Promise<void>;
+  onMissedStage: (req: ResolvedRequest) => Promise<void>;
   onDelete: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
@@ -34,6 +36,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   historyRequests,
   onSetStatus,
   onCallSinger,
+  onMissedStage,
   onDelete,
   onOpenSourcing,
   onSyncVdjPlaylist,
@@ -125,7 +128,13 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                       </span>
                     ) : null}
                     {req.status === 'declined' ? (
-                      <span className="pill pill-red">Declined</span>
+                      <span
+                        className={`pill ${
+                          req.djNote?.startsWith('MISSED_STAGE::') ? 'pill-amber' : 'pill-red'
+                        }`}
+                      >
+                        {req.djNote?.startsWith('MISSED_STAGE::') ? 'Missed Stage' : 'Declined'}
+                      </span>
                     ) : null}
                     {req.status === 'done' ? (
                       <span className="pill pill-muted">Done</span>
@@ -138,7 +147,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                   </div>
                   {req.djNote ? (
                     <div className="muted-xs" style={{ marginTop: 4 }}>
-                      DJ Note: {req.djNote}
+                      DJ Note: {req.djNote.replace(/^MISSED_STAGE::/, '')}
                     </div>
                   ) : null}
                 </div>
@@ -227,6 +236,14 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                           <Play size={13} /> Now Singing
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => onMissedStage(req)}
+                        title="Singer didn't show up on stage — lets them tap Re-Request on their phone"
+                      >
+                        <UserX size={13} /> Missed Stage
+                      </button>
                       <button
                         type="button"
                         className="btn btn-primary btn-xs"

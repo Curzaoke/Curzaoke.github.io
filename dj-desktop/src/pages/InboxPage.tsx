@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   XCircle,
@@ -12,11 +12,20 @@ import {
   ShieldBan,
   DownloadCloud,
   Loader2,
+  Scale,
+  Star,
+  Flame,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
+export interface SingerFairnessInfo {
+  sungOrQueuedTonight: number;
+  completedTonight: number;
+}
+
 interface InboxPageProps {
   pendingRequests: ResolvedRequest[];
+  singerFairness: Record<string, SingerFairnessInfo>;
   isConnected: boolean;
   downloadingReqId: string | null;
   onApprove: (req: ResolvedRequest) => Promise<void>;
@@ -35,6 +44,7 @@ const DECLINE_PRESETS = [
 
 export const InboxPage: React.FC<InboxPageProps> = ({
   pendingRequests,
+  singerFairness,
   isConnected,
   downloadingReqId,
   onApprove,
@@ -46,6 +56,22 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 }) => {
   const [decliningId, setDecliningId] = useState<string | null>(null);
   const [customReason, setCustomReason] = useState('');
+  const [sortFairFirst, setSortFairFirst] = useState(true);
+
+  const getFairness = (req: ResolvedRequest): SingerFairnessInfo => {
+    const key = req.singerName.trim().toLowerCase();
+    return singerFairness[key] ?? { sungOrQueuedTonight: 0, completedTonight: 0 };
+  };
+
+  const orderedRequests = useMemo(() => {
+    if (!sortFairFirst) return pendingRequests;
+    return [...pendingRequests].sort((a, b) => {
+      const fa = getFairness(a).sungOrQueuedTonight;
+      const fb = getFairness(b).sungOrQueuedTonight;
+      if (fa !== fb) return fa - fb;
+      return a.createdAt - b.createdAt;
+    });
+  }, [pendingRequests, singerFairness, sortFairFirst]);
 
   return (
     <div className="page-stack">
@@ -56,11 +82,23 @@ export const InboxPage: React.FC<InboxPageProps> = ({
             Review incoming singer requests here before they join your live queue.
           </p>
         </div>
-        {!isConnected ? (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onAddTestRequest}>
-            <Plus size={15} /> Add Local Test Request
-          </button>
-        ) : null}
+        <div className="btn-row wrap">
+          {pendingRequests.length > 1 ? (
+            <button
+              type="button"
+              className={`btn btn-sm ${sortFairFirst ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setSortFairFirst((v) => !v)}
+              title="Prioritize first-time singers tonight over repeat singers"
+            >
+              <Scale size={14} /> {sortFairFirst ? 'Fair Rotation: ON' : 'Arrival Order'}
+            </button>
+          ) : null}
+          {!isConnected ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onAddTestRequest}>
+              <Plus size={15} /> Add Local Test Request
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {pendingRequests.length === 0 ? (
@@ -75,14 +113,37 @@ export const InboxPage: React.FC<InboxPageProps> = ({
         </div>
       ) : (
         <div className="request-grid">
-          {pendingRequests.map((req) => {
+          {orderedRequests.map((req) => {
             const hasLocal = Boolean(req.localFilePath);
             const isDeclining = decliningId === req.id;
+            const fairness = getFairness(req);
 
             return (
               <div key={req.id} className="request-card">
                 <div className="request-card-top">
                   <div className="badge-row">
+                    {fairness.sungOrQueuedTonight === 0 ? (
+                      <span
+                        className="pill pill-fair-first"
+                        title="First song tonight — hasn't sung or been queued yet!"
+                      >
+                        <Star size={11} /> 1st Song Tonight
+                      </span>
+                    ) : fairness.sungOrQueuedTonight === 1 ? (
+                      <span
+                        className="pill pill-fair-repeat"
+                        title="Already has 1 song sung or queued tonight"
+                      >
+                        <Mic2 size={11} /> 2nd Song Tonight
+                      </span>
+                    ) : (
+                      <span
+                        className="pill pill-fair-frequent"
+                        title={`Already sung or queued ${fairness.sungOrQueuedTonight} times tonight`}
+                      >
+                        <Flame size={11} /> {fairness.sungOrQueuedTonight}x Tonight
+                      </span>
+                    )}
                     {hasLocal ? (
                       <span className="pill pill-green">
                         <CheckCircle2 size={12} /> {req.inLibrary ? 'In Library' : 'Sourced & Ready'}

@@ -30,7 +30,7 @@ import {
 } from '@karaoke-desk/shared';
 import type { DjSettings, ResolvedRequest, YtDlpStatus } from './types';
 import { playNewRequestChime } from './lib/sound';
-import { InboxPage } from './pages/InboxPage';
+import { InboxPage, type SingerFairnessInfo } from './pages/InboxPage';
 import { QueuePage } from './pages/QueuePage';
 import { DjSearchPage } from './pages/DjSearchPage';
 import { LibraryPage } from './pages/LibraryPage';
@@ -286,6 +286,25 @@ export const App: React.FC = () => {
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [resolvedRequests]
   );
+
+  // Rotation Fairness Indicator: count how many songs each singer has already sung or queued tonight
+  const singerFairness = useMemo(() => {
+    const map: Record<string, SingerFairnessInfo> = {};
+    for (const r of resolvedRequests) {
+      const key = r.singerName.trim().toLowerCase();
+      if (!key) continue;
+      if (!map[key]) {
+        map[key] = { sungOrQueuedTonight: 0, completedTonight: 0 };
+      }
+      if (r.status === 'done' || r.status === 'playing' || r.status === 'approved') {
+        map[key].sungOrQueuedTonight += 1;
+      }
+      if (r.status === 'done' || r.status === 'playing') {
+        map[key].completedTonight += 1;
+      }
+    }
+    return map;
+  }, [resolvedRequests]);
 
   const activeSourcingRequest = useMemo(
     () => resolvedRequests.find((r) => r.id === sourcingRequestId) ?? null,
@@ -632,6 +651,15 @@ export const App: React.FC = () => {
       })}) — It's your turn! Head up to the mic!`,
     });
     notify(`Sent live Stage Call alert to ${req.singerName}'s phone!`);
+  };
+
+  const handleMissedStage = async (req: ResolvedRequest) => {
+    await mutateRequest(req, {
+      status: 'declined',
+      djNote:
+        'MISSED_STAGE::You missed your turn on stage! Still want to sing? Tap Re-Request below to rejoin the queue.',
+    });
+    notify(`Marked ${req.singerName} as Missed Stage (they can re-request from their phone).`);
   };
 
   const handleDjSearchDownloadComplete = async (meta: {
@@ -993,6 +1021,7 @@ export const App: React.FC = () => {
           {nav === 'inbox' ? (
             <InboxPage
               pendingRequests={pendingRequests}
+              singerFairness={singerFairness}
               isConnected={cloudConnected}
               downloadingReqId={downloadingReqId}
               onApprove={handleApprove}
@@ -1010,6 +1039,7 @@ export const App: React.FC = () => {
               historyRequests={historyRequests}
               onSetStatus={(req, status) => mutateRequest(req, { status })}
               onCallSinger={handleCallSinger}
+              onMissedStage={handleMissedStage}
               onDelete={handleDeleteRequest}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}

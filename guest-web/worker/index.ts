@@ -870,7 +870,7 @@ export default {
               return new Response(chunk, {
                 status: 206,
                 headers: {
-                  'Content-Type': 'video/mp4',
+                  'Content-Type': 'audio/mp4',
                   'Content-Range': `bytes ${start}-${end}/${total}`,
                   'Content-Length': String(chunk.byteLength),
                   'Accept-Ranges': 'bytes',
@@ -884,7 +884,7 @@ export default {
           return new Response(data, {
             status: 200,
             headers: {
-              'Content-Type': 'video/mp4',
+              'Content-Type': 'audio/mp4',
               'Content-Length': String(total),
               'Accept-Ranges': 'bytes',
               'Cache-Control': 'public, max-age=1800',
