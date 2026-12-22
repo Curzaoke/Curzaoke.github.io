@@ -1,14 +1,22 @@
+@font-face {
+  font-family: 'Liar Script';
+  src: url('./assets/LiarScript.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg: #050814;
-  --sidebar: rgba(9, 14, 29, 0.94);
-  --surface: rgba(15, 22, 43, 0.8);
-  --surface-2: rgba(23, 33, 62, 0.88);
-  --border: rgba(229, 193, 88, 0.14);
-  --border-bright: rgba(229, 193, 88, 0.42);
+  --bg: #03060f;
+  --sidebar: rgba(7, 11, 26, 0.96);
+  --surface: rgba(12, 18, 38, 0.78);
+  --surface-2: rgba(19, 28, 56, 0.88);
+  --border: rgba(236, 201, 104, 0.14);
+  --border-bright: rgba(236, 201, 104, 0.44);
   --text: #f8fafc;
-  --muted: #94a3c4;
-  --accent: #e5c158;
-  --accent-hover: #f1d67a;
+  --muted: #93a3c7;
+  --accent: #ecc968;
+  --accent-hover: #f5dc86;
   --green: #22c55e;
   --amber: #f59e0b;
   --red: #ef4444;
@@ -1245,4 +1253,82 @@ body,
   height: 100%;
   background: linear-gradient(90deg, #38bdf8, #e5c158);
   transition: width 0.2s linear;
+}
+
+/* Authentic Curzaoke Vector Crest + Liar Script Sidebar Wordmark */
+.sidebar-emblem-wrap {
+  position: relative;
+  width: 56px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.sidebar-emblem-glow {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.5), rgba(236, 201, 104, 0.2), transparent 72%);
+  filter: blur(8px);
+}
+
+.sidebar-emblem-svg {
+  position: relative;
+  z-index: 1;
+  width: 54px;
+  height: 44px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 10px rgba(96, 165, 250, 0.45));
+}
+
+.brand-script-name {
+  font-family: 'Liar Script', 'Outfit', cursive, sans-serif;
+  font-size: 2rem;
+  line-height: 0.95;
+  background: linear-gradient(180deg, #ffffff 10%, #f8e59d 62%, #d4a62e 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  padding-right: 4px;
+}
+
+.brand-script-tag {
+  font-family: 'Liar Script', 'Inter', cursive, sans-serif;
+  font-size: 0.96rem;
+  color: #dbeafe;
+  margin-top: -3px;
+}
+
+/* Executive Booth KPI Status Ribbon */
+.booth-kpi-ribbon {
+  max-width: 1140px;
+  margin: 0 auto 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.kpi-chip {
+  background: rgba(11, 17, 36, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 13px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  backdrop-filter: blur(12px);
+}
+
+.kpi-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.kpi-chip strong {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.02rem;
+  font-weight: 800;
 }

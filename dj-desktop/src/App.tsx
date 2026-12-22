@@ -533,12 +533,13 @@ export const App: React.FC = () => {
     <div className="desktop-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="logo-ring-sm">
-            <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
+          <div className="sidebar-emblem-wrap">
+            <div className="sidebar-emblem-glow" aria-hidden="true" />
+            <img src="./Curzaoke.svg" alt="Curzaoke" className="sidebar-emblem-svg" />
           </div>
           <div>
-            <div className="brand-name">{settings.djName}</div>
-            <div className="brand-tagline">everybody&apos;s a star</div>
+            <div className="brand-script-name">Curzaoke</div>
+            <div className="brand-script-tag">everybody&apos;s a star</div>
           </div>
         </div>
 
@@ -613,6 +614,35 @@ export const App: React.FC = () => {
       </aside>
 
       <main className="workspace">
+        <div className="booth-kpi-ribbon">
+          <div className="kpi-chip">
+            <span className="kpi-label">Pending</span>
+            <strong className={pendingRequests.length > 0 ? 'text-amber' : ''}>
+              {pendingRequests.length}
+            </strong>
+          </div>
+          <div className="kpi-chip">
+            <span className="kpi-label">Approved Queue</span>
+            <strong className="text-cyan">{activeQueue.length}</strong>
+          </div>
+          <div className="kpi-chip">
+            <span className="kpi-label">Collection</span>
+            <strong>{tracks.length.toLocaleString()}</strong>
+          </div>
+          <div className="kpi-chip">
+            <span className="kpi-label">Downloader</span>
+            <strong className={ytdlpStatus?.installed ? 'text-green' : 'text-amber'}>
+              {ytdlpStatus?.installed ? 'yt-dlp Ready' : 'Setup Needed'}
+            </strong>
+          </div>
+          <div className="kpi-chip">
+            <span className="kpi-label">Booth Status</span>
+            <strong className={cloudConnected ? 'text-green' : ''}>
+              {cloudConnected ? 'Live & Synced' : 'Offline'}
+            </strong>
+          </div>
+        </div>
+
         {ytdlpStatus && !ytdlpStatus.installed && !dismissedSetupBanner ? (
           <div className="setup-banner">
             <div className="setup-banner-copy">

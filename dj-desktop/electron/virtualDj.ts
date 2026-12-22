@@ -231,3 +231,68 @@ export async function exportVirtualDjQrOverlays(params: {
 
   return { cornerPath, screenPath, overlayDir };
 }
+
+/**
+ * 1-Click VirtualDJ Folder Pack Installer:
+ * Creates all Curzaoke folders & native #EXTVDJ queue files right inside
+ * Documents\VirtualDJ\ so VirtualDJ sees everything natively without any risky C++ DLL plugins.
+ */
+export async function installVirtualDjFolderPack(vdjRootDir: string): Promise<{
+  vdjDir: string;
+  requestsDir: string;
+  playlistPath: string;
+  overlayDir: string;
+  guidePath: string;
+}> {
+  const vdjDir = vdjRootDir.trim() || getDefaultVirtualDjDir();
+  const playlistsDir = path.join(vdjDir, 'Playlists');
+  const requestsDir = path.join(vdjDir, 'Curzaoke Requests');
+  const overlayDir = path.join(vdjDir, 'Curzaoke Overlay');
+
+  await Promise.all([
+    fs.mkdir(playlistsDir, { recursive: true }),
+    fs.mkdir(requestsDir, { recursive: true }),
+    fs.mkdir(overlayDir, { recursive: true }),
+  ]);
+
+  const playlistPath = path.join(playlistsDir, 'Curzaoke Live Queue.m3u');
+  try {
+    await fs.access(playlistPath);
+  } catch {
+    await fs.writeFile(playlistPath, '#EXTM3U\r\n', 'utf8');
+  }
+
+  const guidePath = path.join(vdjDir, 'Curzaoke-VirtualDJ-QuickGuide.txt');
+  const guide = [
+    '=============================================================',
+    '  CURZAOKE COLLECTION — VIRTUALDJ INTEGRATION QUICK GUIDE',
+    '=============================================================',
+    '',
+    '1. KARAOKE QUEUE WITH SINGER NAMES (#EXTVDJ):',
+    '   - Inside VirtualDJ, open: Playlists -> Curzaoke Live Queue',
+    '   - Every approved song automatically appears here WITH the Singer Name!',
+    '   - You can also drag any green "Drag to VDJ Karaoke" pill straight',
+    '     into VirtualDJ\'s Karaoke Sideview to import Song + Singer Name.',
+    '',
+    '2. DOWNLOADED REQUESTS FOLDER:',
+    `   - Pin this folder in VirtualDJ's browser: ${requestsDir}`,
+    '   - New YouTube karaoke downloads land here ready to play!',
+    '',
+    '3. LIVE QR CODE ON YOUR KARAOKE TV / VIDEO SCREEN:',
+    '   - Option A (Zero VDJ config): Click "Float QR on 2nd Screen (TV)"',
+    '     inside Curzaoke -> QR & Gig Controls.',
+    '   - Option B (Native VDJ Video Logo): In VirtualDJ go to',
+    '     Settings -> Options -> Video -> Video Logo and select:',
+    `     ${path.join(overlayDir, 'Curzaoke-QR-Corner.png')}`,
+    '   - Option C (Between-Singers Background): Point VirtualDJ Slideshow to:',
+    `     ${path.join(overlayDir, 'Curzaoke-QR-Screen-1080p.png')}`,
+    '',
+    '4. OPTIONAL 1-CLICK "SEND TO VDJ" (VirtualDJ Pro):',
+    '   - In VirtualDJ: Settings -> Extensions -> enable "Network Control"',
+    '   - Then click "Test VDJ" in Curzaoke Settings!',
+    '',
+  ].join('\r\n');
+
+  await fs.writeFile(guidePath, guide, 'utf8');
+  return { vdjDir, requestsDir, playlistPath, overlayDir, guidePath };
+}

@@ -17,7 +17,7 @@ interface SettingsPageProps {
 }
 
 const DEFAULT_YTDLP_TEMPLATE =
-  'yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]" -o "{outputDir}/{safeName}.%(ext)s" "{url}"';
+  'yt-dlp --compat-options no-certifi --extractor-args "youtube:player_client=android_vr" -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"';
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
@@ -281,6 +281,36 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
               {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
             </label>
+
+            <div className="control-card">
+              <div>
+                <div className="label-inline">
+                  <FolderOpen size={15} className="text-cyan" />
+                  <strong>1-Click VirtualDJ Folder Pack</strong>
+                </div>
+                <div className="muted-xs">
+                  Creates <code>Playlists\Curzaoke Live Queue.m3u</code>,{' '}
+                  <code>Curzaoke Requests\</code>, <code>Curzaoke Overlay\</code>, and a quick guide
+                  directly inside <code>Documents\VirtualDJ\</code>.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  try {
+                    const res = await window.karaokeApi.installVdjFolderPack();
+                    setWatchedRequestsDir(res.requestsDir);
+                    onNotify('Installed Curzaoke VirtualDJ Folder Pack into Documents\\VirtualDJ!');
+                    await window.karaokeApi.revealFile(res.guidePath);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Folder pack setup failed.');
+                  }
+                }}
+              >
+                Install into VDJ Folder
+              </button>
+            </div>
 
             <div className="control-card">
               <div>

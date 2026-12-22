@@ -80,6 +80,13 @@ export interface KaraokeDesktopApi {
     pinRequired: boolean;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
+  installVdjFolderPack: () => Promise<{
+    vdjDir: string;
+    requestsDir: string;
+    playlistPath: string;
+    overlayDir: string;
+    guidePath: string;
+  }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
@@ -140,6 +147,7 @@ const api: KaraokeDesktopApi = {
   getDefaultVdjDir: () => ipcRenderer.invoke('vdj:getDefaultDir'),
   exportVdjQrOverlays: (payload) => ipcRenderer.invoke('vdj:exportQrOverlays', payload),
   startVdjSimulator: () => ipcRenderer.invoke('vdj:startSimulator'),
+  installVdjFolderPack: () => ipcRenderer.invoke('vdj:installFolderPack'),
   getYtDlpStatus: () => ipcRenderer.invoke('ytdlp:status'),
   installYtDlp: () => ipcRenderer.invoke('ytdlp:install'),
   onYtDlpProgress: (cb) => {

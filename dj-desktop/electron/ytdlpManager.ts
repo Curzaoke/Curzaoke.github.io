@@ -15,13 +15,15 @@ export interface YtDlpStatus {
 const YTDLP_DOWNLOAD_URL =
   'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
 
+let cachedStatus: YtDlpStatus | null = null;
+
 export function getManagedYtDlpPath(): string {
   return path.join(app.getPath('userData'), 'bin', 'yt-dlp.exe');
 }
 
-function runVersionCheck(exe: string, args: string[]): Promise<string | null> {
+function runVersionCheck(exe: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(exe, args, { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+    execFile(exe, args, { windowsHide: true, timeout: timeoutMs }, (err, stdout) => {
       if (err) return resolve(null);
       const firstLine = (stdout ?? '').toString().split(/\r?\n/)[0]?.trim() || '';
       resolve(firstLine || 'installed');
@@ -29,33 +31,45 @@ function runVersionCheck(exe: string, args: string[]): Promise<string | null> {
   });
 }
 
-export async function checkYtDlpStatus(): Promise<YtDlpStatus> {
-  const managedPath = getManagedYtDlpPath();
-  const [ffmpegVer] = await Promise.all([runVersionCheck('ffmpeg', ['-version'])]);
-  const hasFfmpeg = Boolean(ffmpegVer);
-
-  if (fs.existsSync(managedPath)) {
-    const ver = await runVersionCheck(managedPath, ['--version']);
-    if (ver) {
-      return {
-        installed: true,
-        source: 'bundled',
-        executablePath: managedPath,
-        version: ver,
-        hasFfmpeg,
-      };
+export async function checkYtDlpStatus(forceRefresh = false): Promise<YtDlpStatus> {
+  if (cachedStatus && !forceRefresh) {
+    if (cachedStatus.source === 'bundled' && fs.existsSync(cachedStatus.executablePath)) {
+      return cachedStatus;
+    }
+    if (cachedStatus.source === 'system') {
+      return cachedStatus;
     }
   }
 
-  const sysVer = await runVersionCheck('yt-dlp', ['--version']);
+  const managedPath = getManagedYtDlpPath();
+  const [ffmpegVer] = await Promise.all([runVersionCheck('ffmpeg', ['-version'], 6000)]);
+  const hasFfmpeg = Boolean(ffmpegVer);
+
+  if (fs.existsSync(managedPath)) {
+    const stat = fs.statSync(managedPath);
+    if (stat.size > 2 * 1024 * 1024) {
+      const ver = await runVersionCheck(managedPath, ['--version'], 20_000);
+      cachedStatus = {
+        installed: true,
+        source: 'bundled',
+        executablePath: managedPath,
+        version: ver || 'ready',
+        hasFfmpeg,
+      };
+      return cachedStatus;
+    }
+  }
+
+  const sysVer = await runVersionCheck('yt-dlp', ['--version'], 12_000);
   if (sysVer) {
-    return {
+    cachedStatus = {
       installed: true,
       source: 'system',
       executablePath: 'yt-dlp',
       version: sysVer,
       hasFfmpeg,
     };
+    return cachedStatus;
   }
 
   return {
@@ -70,6 +84,7 @@ export async function checkYtDlpStatus(): Promise<YtDlpStatus> {
 export async function installManagedYtDlp(
   onProgress: (info: { percent: number; receivedMb: number; totalMb: number }) => void
 ): Promise<YtDlpStatus> {
+  cachedStatus = null;
   const targetPath = getManagedYtDlpPath();
   const tmpPath = `${targetPath}.download`;
   await fsp.mkdir(path.dirname(targetPath), { recursive: true });
@@ -96,7 +111,8 @@ export async function installManagedYtDlp(
         const now = Date.now();
         if (now - lastReport > 120 || receivedBytes === totalBytes) {
           lastReport = now;
-          const percent = totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 50;
+          const percent =
+            totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 50;
           onProgress({
             percent,
             receivedMb: Number((receivedBytes / 1024 / 1024).toFixed(1)),
@@ -109,11 +125,14 @@ export async function installManagedYtDlp(
       fileStream.end(() => resolve());
       fileStream.on('error', reject);
     });
+    if (fs.existsSync(targetPath)) {
+      await fsp.unlink(targetPath).catch(() => {});
+    }
     await fsp.rename(tmpPath, targetPath);
     onProgress({
       percent: 100,
       receivedMb: Number((receivedBytes / 1024 / 1024).toFixed(1)),
-      totalMb: Number((receivedBytes / 1024 / 1024).toFixed(1)),
+      totalMb: Number((totalBytes / 1024 / 1024).toFixed(1)),
     });
   } catch (err) {
     fileStream.destroy();
@@ -121,9 +140,11 @@ export async function installManagedYtDlp(
     throw err;
   }
 
-  const status = await checkYtDlpStatus();
+  const status = await checkYtDlpStatus(true);
   if (!status.installed) {
-    throw new Error('yt-dlp.exe downloaded, but Windows blocked verification. Check Windows Defender/SmartScreen.');
+    throw new Error(
+      'yt-dlp.exe downloaded, but Windows blocked verification. Check Windows Defender/Antivirus.'
+    );
   }
   return status;
 }

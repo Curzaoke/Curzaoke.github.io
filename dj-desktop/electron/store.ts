@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS: DjSettings = {
   libraryFolders: [],
   watchedRequestsDir: '',
   sourcingCommandTemplate:
-    'yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
+    'yt-dlp --compat-options no-certifi --extractor-args "youtube:player_client=android_vr" -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"',
   playNotificationSound: true,
   autoSyncFolders: true,
   minimizeToTray: true,

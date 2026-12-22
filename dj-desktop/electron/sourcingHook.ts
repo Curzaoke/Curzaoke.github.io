@@ -26,10 +26,6 @@ export function sanitizeWindowsFilename(value: string): string {
     .slice(0, 110);
 }
 
-/**
- * Splits a user-configured CLI template into argv tokens respecting quotes,
- * avoiding raw shell injection from untrusted guest song titles or URLs.
- */
 function parseCommandTokens(template: string): string[] {
   const tokens: string[] = [];
   let current = '';
@@ -72,7 +68,6 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
 
   await fs.mkdir(outputDir, { recursive: true });
 
-  // Snapshot directory before running to detect newly saved file
   const beforeFiles = new Set<string>();
   try {
     const list = await fs.readdir(outputDir);
@@ -87,19 +82,26 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     artist ? `${safeArtist} - ${safeTitle} [Karaoke]` : `${safeTitle} [Karaoke]`
   );
 
-  // Auto-resolve managed yt-dlp.exe and safe format selector when ffmpeg isn't installed
   let effectiveTemplate = commandTemplate.trim();
+  const isYtDlp = /^yt-dlp(\.exe)?\b/i.test(effectiveTemplate);
   const ytdlpStatus = await checkYtDlpStatus();
-  if (/^yt-dlp(\.exe)?\b/i.test(effectiveTemplate)) {
+
+  if (isYtDlp) {
     if (!ytdlpStatus.installed) {
       throw new Error(
-        'yt-dlp is not installed yet! Click "Install yt-dlp Automatically" in the banner or Settings first.'
+        'yt-dlp is not installed yet! Click "Install Automatically" in the gold banner or Settings first.'
       );
     }
-    if (!ytdlpStatus.hasFfmpeg && effectiveTemplate.includes('bestvideo[ext=mp4]+bestaudio')) {
+
+    // If ffmpeg is NOT installed, use android_vr single-file playable MP4 (video + audio, zero ffmpeg needed!)
+    if (!ytdlpStatus.hasFfmpeg) {
+      effectiveTemplate =
+        'yt-dlp --compat-options no-certifi --extractor-args "youtube:player_client=android_vr" -f "18/b[ext=mp4]/b" -o "{outputDir}/{safeName}.%(ext)s" "{url}"';
+    } else if (!effectiveTemplate.includes('no-certifi')) {
+      // Ensure Windows OS Certificate Store is trusted (fixes Avast/AVG/Bitdefender HTTPS scanning)
       effectiveTemplate = effectiveTemplate.replace(
-        'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]',
-        'best[ext=mp4][vcodec!=none][acodec!=none]/best[ext=mp4]/best'
+        /^yt-dlp(\.exe)?/i,
+        'yt-dlp --compat-options no-certifi'
       );
     }
   }
@@ -129,7 +131,7 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
   });
 
   const [executable, ...args] = resolvedTokens;
-  onLog(`> ${executable} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}\n`);
+  onLog(`> ${path.basename(executable)} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}\n`);
 
   const exitCode = await new Promise<number>((resolve, reject) => {
     const child = spawn(executable, args, {
@@ -143,14 +145,13 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     child.on('error', (err) => {
       reject(
         new Error(
-          `Could not launch "${executable}": ${err.message}. Make sure it is installed and on your Windows PATH (or use its full .exe path in Settings).`
+          `Could not launch "${executable}": ${err.message}. Click "Install Automatically" in Settings to reinstall yt-dlp.`
         )
       );
     });
     child.on('close', (code) => resolve(code ?? 1));
   });
 
-  // Detect the newest newly-created file in outputDir
   let createdFilePath: string | null = null;
   try {
     const afterList = await fs.readdir(outputDir);

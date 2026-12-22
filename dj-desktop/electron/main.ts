@@ -46,6 +46,7 @@ import {
   executeVirtualDjScript,
   exportVirtualDjQrOverlays,
   getDefaultVirtualDjDir,
+  installVirtualDjFolderPack,
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
   type VdjQueueTrack,
@@ -468,6 +469,17 @@ function registerIpcHandlers(): void {
     return startVirtualDjSimulator(settings.vdjDocsDir);
   });
 
+  // 1-Click Install VirtualDJ Folder Pack directly into Documents\VirtualDJ\
+  ipcMain.handle('vdj:installFolderPack', async () => {
+    const settings = loadSettings();
+    const res = await installVirtualDjFolderPack(settings.vdjDocsDir);
+    if (!settings.watchedRequestsDir.trim()) {
+      saveSettings({ watchedRequestsDir: res.requestsDir });
+      refreshFolderWatcher();
+    }
+    return res;
+  });
+
   // Automatic yt-dlp.exe detector & 1-click installer
   ipcMain.handle('ytdlp:status', () => checkYtDlpStatus());
 
@@ -477,24 +489,40 @@ function registerIpcHandlers(): void {
     });
   });
 
-  // Ad-free 30s audio preview lookup for DJ Sourcing Drawer
+  // Ad-free 30s audio preview lookup (Deezer primary + iTunes fallback)
   ipcMain.handle('preview:lookup', async (_e, rawTitle: string) => {
     const clean = rawTitle
+      .replace(/\|.*$/g, ' ')
+      .replace(/\(.*?\)|\[.*?\]/g, ' ')
       .replace(
-        /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track)\b/gi,
+        /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher)\b/gi,
         ' '
       )
-      .replace(/[\[\]\(\)\|•–—-]+/g, ' ')
+      .replace(/[•–—-]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    const res = await net.fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(
-        clean || rawTitle
-      )}&media=music&entity=song&limit=1`
-    );
-    if (!res.ok) return { previewUrl: null };
-    const data = (await res.json()) as { results?: Array<{ previewUrl?: string }> };
-    return { previewUrl: data.results?.[0]?.previewUrl ?? null };
+    const q = clean.length >= 2 ? clean : rawTitle;
+    try {
+      const dz = await net.fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=1`);
+      if (dz.ok) {
+        const dzData = (await dz.json()) as { data?: Array<{ preview?: string }> };
+        if (dzData.data?.[0]?.preview) return { previewUrl: dzData.data[0].preview };
+      }
+    } catch {
+      // fallback
+    }
+    try {
+      const it = await net.fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=1`
+      );
+      if (it.ok) {
+        const itData = (await it.json()) as { results?: Array<{ previewUrl?: string }> };
+        if (itData.results?.[0]?.previewUrl) return { previewUrl: itData.results[0].previewUrl };
+      }
+    } catch {
+      // ignore
+    }
+    return { previewUrl: null };
   });
 
   // Floating Always-On-Top 2nd Screen (TV / Projector) QR Overlay Window

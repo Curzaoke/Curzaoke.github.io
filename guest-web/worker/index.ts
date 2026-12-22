@@ -385,49 +385,95 @@ export default {
         );
       }
 
-      // 1c. Ad-Free 30-Second Audio Preview Lookup (via Apple iTunes Search API — 0 ads!)
+      // 1c. Ad-Free 30-Second Audio Preview Lookup (Deezer API primary + Apple iTunes fallback — 0 ads!)
       if (path === '/api/preview' && request.method === 'GET') {
         const raw = (url.searchParams.get('q') ?? '').trim().slice(0, 140);
         if (raw.length < 2) {
           return jsonResponse({ previewUrl: null });
         }
-        // Strip karaoke noise words so iTunes finds the clean song preview accurately
+        // Aggressively strip karaoke noise, parentheticals, channel suffixes ("| Sing King"), etc.
         const cleanTerm = raw
+          .replace(/\|.*$/g, ' ')
+          .replace(/\(.*?\)|\[.*?\]/g, ' ')
           .replace(
-            /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher)\b/gi,
+            /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher|acoustic|male|female|duet)\b/gi,
             ' '
           )
-          .replace(/[\[\]\(\)\|•–—-]+/g, ' ')
+          .replace(/[•–—-]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
 
-        const itunesRes = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(
-            cleanTerm || raw
-          )}&media=music&entity=song&limit=1`
-        );
-        if (!itunesRes.ok) {
-          return jsonResponse({ previewUrl: null });
+        const queryTerm = cleanTerm.length >= 2 ? cleanTerm : raw;
+
+        // Try Deezer Public Search API first (super fast, 30s MP3 preview, ~99% hit rate!)
+        try {
+          const dzRes = await fetch(
+            `https://api.deezer.com/search?q=${encodeURIComponent(queryTerm)}&limit=1`
+          );
+          if (dzRes.ok) {
+            const dzData = (await dzRes.json()) as {
+              data?: Array<{
+                preview?: string;
+                title?: string;
+                artist?: { name?: string };
+                album?: { cover_medium?: string };
+              }>;
+            };
+            const hit = dzData.data?.[0];
+            if (hit?.preview) {
+              return jsonResponse(
+                {
+                  previewUrl: hit.preview,
+                  trackName: hit.title ?? '',
+                  artistName: hit.artist?.name ?? '',
+                  artworkUrl: hit.album?.cover_medium ?? '',
+                  source: 'deezer',
+                },
+                200,
+                { 'Cache-Control': 'public, max-age=1800' }
+              );
+            }
+          }
+        } catch {
+          // fall through to iTunes
         }
-        const data = (await itunesRes.json()) as {
-          results?: Array<{
-            previewUrl?: string;
-            trackName?: string;
-            artistName?: string;
-            artworkUrl100?: string;
-          }>;
-        };
-        const hit = data.results?.[0];
-        return jsonResponse(
-          {
-            previewUrl: hit?.previewUrl ?? null,
-            trackName: hit?.trackName ?? '',
-            artistName: hit?.artistName ?? '',
-            artworkUrl: hit?.artworkUrl100 ?? '',
-          },
-          200,
-          { 'Cache-Control': 'public, max-age=3600' }
-        );
+
+        // Fallback: Apple iTunes Search API
+        try {
+          const itunesRes = await fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(
+              queryTerm
+            )}&media=music&entity=song&limit=1`
+          );
+          if (itunesRes.ok) {
+            const data = (await itunesRes.json()) as {
+              results?: Array<{
+                previewUrl?: string;
+                trackName?: string;
+                artistName?: string;
+                artworkUrl100?: string;
+              }>;
+            };
+            const hit = data.results?.[0];
+            if (hit?.previewUrl) {
+              return jsonResponse(
+                {
+                  previewUrl: hit.previewUrl,
+                  trackName: hit.trackName ?? '',
+                  artistName: hit.artistName ?? '',
+                  artworkUrl: hit.artworkUrl100 ?? '',
+                  source: 'itunes',
+                },
+                200,
+                { 'Cache-Control': 'public, max-age=3600' }
+              );
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        return jsonResponse({ previewUrl: null });
       }
 
       // 2. Public Gig Metadata (GET) & DJ Gig Update (PUT)

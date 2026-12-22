@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Mic2,
   Search,
@@ -10,11 +10,15 @@ import {
   Lock,
   Loader2,
   ArrowRight,
+  Play,
+  Square,
+  Volume2,
 } from 'lucide-react';
 import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
 import {
   cancelPendingRequest,
+  fetchAdFreePreview,
   fetchCatalog,
   fetchGigStatus,
   fetchMyRequests,
@@ -23,6 +27,7 @@ import {
   submitSongRequest,
   verifyGigPin,
 } from './lib/api';
+import { CurzaokeMark } from './components/CurzaokeMark';
 import { RequestModal } from './components/RequestModal';
 import { MissingRequest } from './components/MissingRequest';
 import { MyRequests } from './components/MyRequests';
@@ -40,7 +45,6 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<Tab>('library');
 
   // Songbook catalog state
-  const [djName, setDjName] = useState('Curzaoke');
   const [tracks, setTracks] = useState<PublicTrack[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
@@ -54,6 +58,17 @@ export const App: React.FC = () => {
   const [apiOnline, setApiOnline] = useState(true);
   const [myRequests, setMyRequests] = useState<SongRequestDoc[]>([]);
   const [toast, setToast] = useState('');
+
+  // Ad-free Songbook preview player
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [previewTrack, setPreviewTrack] = useState<{
+    id: string;
+    title: string;
+    artist: string;
+    artworkUrl?: string;
+  } | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
+  const [previewProgress, setPreviewProgress] = useState(0);
 
   // VIP PIN Gate state
   const [pinVerified, setPinVerified] = useState(false);
@@ -75,7 +90,18 @@ export const App: React.FC = () => {
     () => localStorage.getItem('kd_singer_name') ?? ''
   );
 
-  // Load songbook catalog (KV live catalog with static fallback)
+  const stopSongbookPreview = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+    }
+    setPreviewTrack(null);
+    setLoadingPreviewId(null);
+    setPreviewProgress(0);
+  };
+
+  useEffect(() => () => stopSongbookPreview(), []);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -83,7 +109,6 @@ export const App: React.FC = () => {
         const decoded = await fetchCatalog(gigId);
         if (!active) return;
         setTracks(decoded.tracks);
-        setDjName(decoded.djName);
       } catch (err) {
         if (!active) return;
         setCatalogError(
@@ -106,7 +131,6 @@ export const App: React.FC = () => {
       ]);
       setApiOnline(true);
       setGig(g);
-      if (g.djName) setDjName(g.djName);
       setMyRequests(reqs);
 
       if (!g.pinRequired) {
@@ -115,7 +139,6 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Check URL ?pin=XXXX (embedded in venue QR code!) or sessionStorage PIN
       const urlPin = readPinFromUrl();
       const candidatePin = urlPin || sessionStorage.getItem('kd_gig_pin') || '';
       if (candidatePin) {
@@ -124,7 +147,6 @@ export const App: React.FC = () => {
           sessionStorage.setItem('kd_gig_pin', candidatePin);
           setSavedPin(candidatePin);
           setPinVerified(true);
-          // Strip ?pin= from address bar cleanly so screenshots don't expose it unnecessarily
           if (urlPin) {
             const cleanUrl = new URL(window.location.href);
             cleanUrl.searchParams.delete('pin');
@@ -145,7 +167,6 @@ export const App: React.FC = () => {
     }
   }, [gigId, guestUid]);
 
-  // Poll live gig status & guest's own requests while tab is visible
   useEffect(() => {
     refreshLiveState();
     const timer = window.setInterval(() => {
@@ -155,6 +176,42 @@ export const App: React.FC = () => {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [refreshLiveState]);
+
+  const handleToggleSongbookPreview = async (track: PublicTrack) => {
+    if (previewTrack?.id === track.id) {
+      stopSongbookPreview();
+      return;
+    }
+    stopSongbookPreview();
+    setLoadingPreviewId(track.id);
+    try {
+      const res = await fetchAdFreePreview(gigId, `${track.artist} ${track.title}`);
+      if (!res.previewUrl) {
+        showToast('No 30s audio preview available for this track.');
+        setLoadingPreviewId(null);
+        return;
+      }
+      const audio = new Audio(res.previewUrl);
+      audioRef.current = audio;
+      audio.ontimeupdate = () => {
+        if (audio.duration > 0) {
+          setPreviewProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+        }
+      };
+      audio.onended = () => stopSongbookPreview();
+      await audio.play();
+      setPreviewTrack({
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        artworkUrl: res.artworkUrl,
+      });
+    } catch {
+      showToast('Could not play audio preview.');
+    } finally {
+      setLoadingPreviewId(null);
+    }
+  };
 
   const handlePinGateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,7 +227,7 @@ export const App: React.FC = () => {
         setPinVerified(true);
         setPinGateInput('');
       } else {
-        setPinGateError('Incorrect Gig PIN — check the karaoke screen or ask the DJ!');
+        setPinGateError('Incorrect Venue PIN — check the karaoke screen or ask the DJ!');
       }
     } catch {
       setPinGateError('Could not verify PIN right now. Please try again.');
@@ -206,6 +263,7 @@ export const App: React.FC = () => {
     notes: string;
     pin: string;
   }) => {
+    stopSongbookPreview();
     localStorage.setItem('kd_singer_name', payload.singerName);
     setSavedSingerName(payload.singerName);
     const effectivePin = payload.pin || savedPin;
@@ -220,7 +278,7 @@ export const App: React.FC = () => {
       pin: effectivePin,
     });
     setMyRequests((prev) => [created, ...prev]);
-    showToast(`Sent "${payload.songTitle}" to the DJ for approval!`);
+    showToast(`Sent "${payload.songTitle}" to Curzaoke!`);
     setTab('mine');
   };
 
@@ -234,34 +292,27 @@ export const App: React.FC = () => {
     (r) => r.status === 'pending' || r.status === 'approved' || r.status === 'playing'
   ).length;
 
-  // VIP Venue PIN Gate Screen (blocks non-venue visitors when DJ enables Gig PIN!)
+  // VIP Venue PIN Gate Screen
   if (pinRequired && !pinVerified) {
     return (
       <div className="pin-gate-shell">
         <div className="pin-gate-card">
-          <div className="hero-glow" aria-hidden="true" />
+          <div className="stage-spotlight" aria-hidden="true" />
           <div className="pin-gate-inner">
-            <div className="logo-ring" style={{ margin: '0 auto 14px' }}>
-              <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
-            </div>
-            <div className="brand-kicker">THE CURZAOKE COLLECTION</div>
-            <h1 className="brand-title" style={{ fontSize: '1.8rem' }}>
-              {djName}
-            </h1>
-            <div className="brand-tagline">everybody&apos;s a star</div>
+            <CurzaokeMark size="lg" />
 
             <div className="pin-gate-divider" />
 
             <div className="pin-gate-prompt">
-              <Lock size={16} className="text-gold" />
-              <span>Enter Tonight&apos;s Venue PIN</span>
+              <Lock size={15} className="text-gold" />
+              <span>Tonight&apos;s Venue PIN</span>
             </div>
-            <p className="muted-text" style={{ marginBottom: 16 }}>
-              Look at the karaoke screen for tonight&apos;s PIN or scan the live QR code at the
-              venue to unlock instant song requests.
+            <p className="muted-text" style={{ marginBottom: 18 }}>
+              Enter the PIN shown on the karaoke screen—or scan the live venue QR code to walk
+              straight in.
             </p>
 
-            <form onSubmit={handlePinGateSubmit} className="stack-md">
+            <form onSubmit={handlePinGateSubmit} className="stack-md" style={{ width: '100%' }}>
               <input
                 type="text"
                 inputMode="numeric"
@@ -282,7 +333,7 @@ export const App: React.FC = () => {
                   <Loader2 size={16} className="spin" />
                 ) : (
                   <>
-                    Unlock Songbook <ArrowRight size={16} />
+                    Enter Curzaoke Collection <ArrowRight size={16} />
                   </>
                 )}
               </button>
@@ -296,25 +347,18 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <header className="hero-header">
-        <div className="hero-glow" aria-hidden="true" />
+        <div className="stage-spotlight" aria-hidden="true" />
         <div className="hero-inner">
-          <div className="brand-row">
-            <div className="logo-ring">
-              <img src="./curzaoke-gold.jpg" alt="Curzaoke" className="brand-logo-img" />
-            </div>
-            <div className="brand-copy">
-              <div className="brand-kicker">THE CURZAOKE COLLECTION</div>
-              <h1 className="brand-title">{djName}</h1>
-              <div className="brand-tagline">everybody&apos;s a star</div>
-            </div>
-          </div>
+          <CurzaokeMark
+            size="md"
+            subtitle={gig?.venueName ? gig.venueName : 'THE CURZAOKE COLLECTION'}
+          />
 
           <div className="hero-meta-bar">
             <div className="hero-stat">
               <Mic2 size={13} className="text-gold" />
               <span>
-                {gig?.venueName ? `${gig.venueName} • ` : ''}
-                <strong>{tracks.length.toLocaleString()}</strong> tracks ready
+                <strong>{tracks.length.toLocaleString()}</strong> songs ready to sing
               </span>
             </div>
 
@@ -337,23 +381,31 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`tab-btn ${tab === 'library' ? 'active' : ''}`}
-          onClick={() => setTab('library')}
+          onClick={() => {
+            setTab('library');
+          }}
         >
-          <Search size={16} /> Songbook
+          <Search size={15} /> Songbook
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'new' ? 'active' : ''}`}
-          onClick={() => setTab('new')}
+          onClick={() => {
+            stopSongbookPreview();
+            setTab('new');
+          }}
         >
-          <Sparkles size={16} /> Request New
+          <Sparkles size={15} /> Request New
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'mine' ? 'active' : ''}`}
-          onClick={() => setTab('mine')}
+          onClick={() => {
+            stopSongbookPreview();
+            setTab('mine');
+          }}
         >
-          <ListMusic size={16} /> My Requests
+          <ListMusic size={15} /> My Queue
           {activePendingOrApproved > 0 ? (
             <span className="badge">{activePendingOrApproved}</span>
           ) : null}
@@ -381,29 +433,29 @@ export const App: React.FC = () => {
                   onClick={() => setQuery('')}
                   aria-label="Clear search"
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
               ) : null}
             </div>
 
             {catalogLoading ? (
-              <div className="empty-state">Loading Curzaoke Collection…</div>
+              <div className="empty-state">Loading the Curzaoke Collection…</div>
             ) : catalogError ? (
               <div className="alert-banner alert-red">Could not load songbook: {catalogError}</div>
             ) : filteredTracks.length === 0 ? (
               <div className="empty-state">
-                <Sparkles size={34} className="text-amber" />
+                <Sparkles size={34} className="text-gold" />
                 <h3>Not in the songbook yet!</h3>
                 <p className="muted-text">
-                  No match for &ldquo;{query}&rdquo;. You can still search &amp; preview a karaoke
-                  version on YouTube for the DJ!
+                  No match for &ldquo;{query}&rdquo;. Search &amp; preview any track ad-free and
+                  send it straight to the DJ!
                 </p>
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={() => setTab('new')}
                 >
-                  <Sparkles size={16} /> Request &ldquo;{query}&rdquo;
+                  <Sparkles size={15} /> Find &ldquo;{query}&rdquo;
                 </button>
               </div>
             ) : (
@@ -411,41 +463,64 @@ export const App: React.FC = () => {
                 <div className="results-meta">
                   <span>
                     {query
-                      ? `Showing ${filteredTracks.length} match${filteredTracks.length === 1 ? '' : 'es'}`
-                      : `Browsing ${tracks.length.toLocaleString()} songs`}
+                      ? `${filteredTracks.length} match${filteredTracks.length === 1 ? '' : 'es'}`
+                      : `${tracks.length.toLocaleString()} songs in collection`}
                   </span>
                   <button
                     type="button"
                     className="link-btn"
                     onClick={() => setTab('new')}
                   >
-                    Song missing? Request new →
+                    Can&apos;t see your song? Request it →
                   </button>
                 </div>
 
                 <div className="track-list">
-                  {filteredTracks.map((track) => (
-                    <div key={track.id} className="track-row">
-                      <div className="track-info">
-                        <div className="track-title">{track.title}</div>
-                        <div className="track-artist">
-                          {track.artist}
-                          {track.brand ? <span className="brand-chip">{track.brand}</span> : null}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => {
-                          setCustomDraft(null);
-                          setSelectedTrack(track);
-                        }}
-                        disabled={!acceptingRequests}
+                  {filteredTracks.map((track) => {
+                    const isPlaying = previewTrack?.id === track.id;
+                    const isLoading = loadingPreviewId === track.id;
+                    return (
+                      <div
+                        key={track.id}
+                        className={`track-row ${isPlaying ? 'track-row-playing' : ''}`}
                       >
-                        Request
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          className={`play-circle ${isPlaying ? 'playing' : ''}`}
+                          onClick={() => handleToggleSongbookPreview(track)}
+                          disabled={isLoading}
+                          aria-label={isPlaying ? 'Stop preview' : 'Play 30s ad-free preview'}
+                          title="30s ad-free preview"
+                        >
+                          {isLoading ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : isPlaying ? (
+                            <Square size={12} fill="currentColor" />
+                          ) : (
+                            <Play size={13} fill="currentColor" style={{ marginLeft: 2 }} />
+                          )}
+                        </button>
+                        <div className="track-info">
+                          <div className="track-title">{track.title}</div>
+                          <div className="track-artist">
+                            {track.artist}
+                            {track.brand ? <span className="brand-chip">{track.brand}</span> : null}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => {
+                            setCustomDraft(null);
+                            setSelectedTrack(track);
+                          }}
+                          disabled={!acceptingRequests}
+                        >
+                          Sing
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {filteredTracks.length >= visibleCount && tracks.length > visibleCount ? (
@@ -480,6 +555,36 @@ export const App: React.FC = () => {
           <MyRequests requests={myRequests} onCancel={handleCancelRequest} />
         ) : null}
       </main>
+
+      {/* Sleek Floating Ad-Free Mini Player */}
+      {previewTrack ? (
+        <div className="mini-player">
+          <div className="mini-player-top">
+            {previewTrack.artworkUrl ? (
+              <img src={previewTrack.artworkUrl} alt="" className="mini-art" />
+            ) : (
+              <div className="mini-art mini-art-fallback">
+                <Volume2 size={16} />
+              </div>
+            )}
+            <div className="mini-copy">
+              <div className="mini-title">{previewTrack.title}</div>
+              <div className="mini-sub">{previewTrack.artist} • 30s Ad-Free Preview</div>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={stopSongbookPreview}
+              aria-label="Stop preview"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="audio-progress-track">
+            <div className="audio-progress-fill" style={{ width: `${previewProgress}%` }} />
+          </div>
+        </div>
+      ) : null}
 
       {toast ? (
         <div className="toast">

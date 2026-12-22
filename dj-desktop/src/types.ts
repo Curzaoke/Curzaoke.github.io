@@ -129,6 +129,13 @@ export interface KaraokeDesktopApi {
     pinRequired: boolean;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
+  installVdjFolderPack: () => Promise<{
+    vdjDir: string;
+    requestsDir: string;
+    playlistPath: string;
+    overlayDir: string;
+    guidePath: string;
+  }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
