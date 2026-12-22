@@ -11,6 +11,7 @@ import {
   ListMusic,
   Send,
   RefreshCw,
+  MonitorPlay,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
@@ -22,6 +23,7 @@ interface QueuePageProps {
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
   onSendToVdj: (req: ResolvedRequest) => Promise<void>;
+  onLaunchSimulator: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -33,6 +35,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onOpenSourcing,
   onSyncVdjPlaylist,
   onSendToVdj,
+  onLaunchSimulator,
   onNotify,
 }) => {
   const [showHistory, setShowHistory] = useState(false);
@@ -51,7 +54,15 @@ export const QueuePage: React.FC<QueuePageProps> = ({
           </p>
         </div>
 
-        <div className="btn-row">
+        <div className="btn-row wrap">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onLaunchSimulator}
+            title="Test VirtualDJ Karaoke Mode & Video Overlay live without installing VirtualDJ"
+          >
+            <MonitorPlay size={14} /> VirtualDJ Test Simulator
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"

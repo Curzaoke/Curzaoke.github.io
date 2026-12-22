@@ -10,15 +10,19 @@ import {
   Clock,
   FolderOpen,
   ShieldBan,
+  DownloadCloud,
+  Loader2,
 } from 'lucide-react';
 import type { ResolvedRequest } from '../types';
 
 interface InboxPageProps {
   pendingRequests: ResolvedRequest[];
   isConnected: boolean;
+  downloadingReqId: string | null;
   onApprove: (req: ResolvedRequest) => Promise<void>;
   onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
   onBlockGuest: (req: ResolvedRequest) => Promise<void>;
+  onQuickDownload: (req: ResolvedRequest) => Promise<void>;
   onOpenSourcing: (req: ResolvedRequest) => void;
   onAddTestRequest: () => void;
 }
@@ -32,9 +36,11 @@ const DECLINE_PRESETS = [
 export const InboxPage: React.FC<InboxPageProps> = ({
   pendingRequests,
   isConnected,
+  downloadingReqId,
   onApprove,
   onDecline,
   onBlockGuest,
+  onQuickDownload,
   onOpenSourcing,
   onAddTestRequest,
 }) => {
@@ -204,12 +210,31 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                     >
                       <CheckCircle2 size={15} /> Approve
                     </button>
+                    {!hasLocal && req.youtubeUrl ? (
+                      <button
+                        type="button"
+                        className="btn btn-amber btn-sm"
+                        disabled={downloadingReqId === req.id}
+                        onClick={() => onQuickDownload(req)}
+                        title="Download guest's YouTube karaoke link straight into VirtualDJ folder"
+                      >
+                        {downloadingReqId === req.id ? (
+                          <>
+                            <Loader2 size={14} className="spin" /> Downloading…
+                          </>
+                        ) : (
+                          <>
+                            <DownloadCloud size={15} /> Download for VDJ
+                          </>
+                        )}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       onClick={() => onOpenSourcing(req)}
                     >
-                      <Sparkles size={15} /> {hasLocal ? 'Change Track' : 'Source Track'}
+                      <Sparkles size={15} /> {hasLocal ? 'Change Track' : 'Source / Search'}
                     </button>
                     <button
                       type="button"

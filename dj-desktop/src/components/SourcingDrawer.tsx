@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Search,
@@ -42,6 +42,45 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
   const [hookLogs, setHookLogs] = useState('');
   const [hookError, setHookError] = useState('');
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopPreview = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+    }
+    setPreviewVideoId(null);
+    setLoadingPreviewId(null);
+  };
+
+  useEffect(() => () => stopPreview(), [request?.id]);
+
+  const handleToggleAdFreePreview = async (item: YouTubeSearchResult) => {
+    if (previewVideoId === item.videoId) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    setLoadingPreviewId(item.videoId);
+    try {
+      const res = await window.karaokeApi.lookupAdFreePreview(item.title);
+      if (!res.previewUrl) {
+        setSearchError('No ad-free audio preview found for that title—use the YouTube link icon to view directly.');
+        setLoadingPreviewId(null);
+        return;
+      }
+      const audio = new Audio(res.previewUrl);
+      audioRef.current = audio;
+      audio.onended = () => setPreviewVideoId(null);
+      await audio.play();
+      setPreviewVideoId(item.videoId);
+    } catch {
+      setSearchError('Could not play audio preview.');
+    } finally {
+      setLoadingPreviewId(null);
+    }
+  };
 
   useEffect(() => {
     if (!request) return;
@@ -202,10 +241,10 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                   <button
                     type="button"
                     className="btn btn-primary btn-xs"
-                    disabled={runningHook || !hasCommandTemplate || !watchedRequestsDir}
+                    disabled={runningHook || !hasCommandTemplate}
                     onClick={() => handleRunHook(request.youtubeUrl)}
                   >
-                    <Terminal size={13} /> Run Local Hook
+                    <Terminal size={13} /> Download for VDJ
                   </button>
                 </div>
               </div>
@@ -271,9 +310,9 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
           </form>
 
           {!watchedRequestsDir ? (
-            <div className="alert alert-amber">
-              Set a <strong>Virtual DJ Watched Requests Folder</strong> in Settings to enable the
-              configurable local sourcing hook.
+            <div className="muted-xs">
+              Downloads auto-save into <code>Documents\VirtualDJ\Curzaoke Requests</code> (or pick a
+              custom folder in Settings).
             </div>
           ) : null}
 
@@ -297,6 +336,7 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
 
             {results.map((item) => {
               const isPreviewing = previewVideoId === item.videoId;
+              const isLoadingPrev = loadingPreviewId === item.videoId;
               return (
                 <div key={item.videoId} className="stack-md" style={{ gap: 6 }}>
                   <div className="yt-row">
@@ -313,10 +353,17 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                       <button
                         type="button"
                         className="btn btn-secondary btn-xs"
-                        onClick={() => setPreviewVideoId(isPreviewing ? null : item.videoId)}
-                        title="Listen to inline preview (starts 20s in)"
+                        disabled={isLoadingPrev}
+                        onClick={() => handleToggleAdFreePreview(item)}
+                        title="Play 30-second ad-free audio preview"
                       >
-                        {isPreviewing ? <Square size={12} /> : <Play size={12} />}
+                        {isLoadingPrev ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : isPreviewing ? (
+                          <Square size={12} />
+                        ) : (
+                          <Play size={12} />
+                        )}
                       </button>
                       <button
                         type="button"
@@ -329,34 +376,14 @@ export const SourcingDrawer: React.FC<SourcingDrawerProps> = ({
                       <button
                         type="button"
                         className="btn btn-primary btn-xs"
-                        disabled={runningHook || !hasCommandTemplate || !watchedRequestsDir}
+                        disabled={runningHook || !hasCommandTemplate}
                         onClick={() => handleRunHook(item.url)}
-                        title="Run configured local sourcing hook into Virtual DJ folder"
+                        title="Download straight into VirtualDJ requests folder"
                       >
                         <Terminal size={13} /> Save
                       </button>
                     </div>
                   </div>
-                  {isPreviewing ? (
-                    <div
-                      style={{
-                        borderRadius: 10,
-                        overflow: 'hidden',
-                        border: '1px solid rgba(229,193,88,0.35)',
-                        aspectRatio: '16 / 9',
-                        background: '#000',
-                      }}
-                    >
-                      <iframe
-                        src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-                          item.videoId
-                        )}?autoplay=1&start=20&rel=0&modestbranding=1`}
-                        title={`Preview: ${item.title}`}
-                        style={{ width: '100%', height: '100%', border: 0 }}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      />
-                    </div>
-                  ) : null}
                 </div>
               );
             })}

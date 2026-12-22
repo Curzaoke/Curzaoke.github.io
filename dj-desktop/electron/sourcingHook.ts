@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { checkYtDlpStatus } from './ytdlpManager';
+import { getDefaultVirtualDjDir } from './virtualDj';
 
 export interface RunHookParams {
   commandTemplate: string;
@@ -57,13 +59,12 @@ function parseCommandTokens(template: string): string[] {
 }
 
 export async function runConfigurableSourcingHook(params: RunHookParams): Promise<RunHookResult> {
-  const { commandTemplate, outputDir, url, artist, title, onLog } = params;
+  const { commandTemplate, url, artist, title, onLog } = params;
+  const outputDir =
+    params.outputDir.trim() || path.join(getDefaultVirtualDjDir(), 'Curzaoke Requests');
 
   if (!commandTemplate.trim()) {
     throw new Error('No local sourcing command is configured in Settings.');
-  }
-  if (!outputDir.trim()) {
-    throw new Error('Set your Virtual DJ Watched Requests Folder in Settings first.');
   }
   if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(url.trim())) {
     throw new Error('Hook only accepts valid https://youtube.com or https://youtu.be URLs.');
@@ -86,6 +87,23 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     artist ? `${safeArtist} - ${safeTitle} [Karaoke]` : `${safeTitle} [Karaoke]`
   );
 
+  // Auto-resolve managed yt-dlp.exe and safe format selector when ffmpeg isn't installed
+  let effectiveTemplate = commandTemplate.trim();
+  const ytdlpStatus = await checkYtDlpStatus();
+  if (/^yt-dlp(\.exe)?\b/i.test(effectiveTemplate)) {
+    if (!ytdlpStatus.installed) {
+      throw new Error(
+        'yt-dlp is not installed yet! Click "Install yt-dlp Automatically" in the banner or Settings first.'
+      );
+    }
+    if (!ytdlpStatus.hasFfmpeg && effectiveTemplate.includes('bestvideo[ext=mp4]+bestaudio')) {
+      effectiveTemplate = effectiveTemplate.replace(
+        'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]',
+        'best[ext=mp4][vcodec!=none][acodec!=none]/best[ext=mp4]/best'
+      );
+    }
+  }
+
   const replacements: Record<string, string> = {
     '{url}': url.trim(),
     '{outputDir}': outputDir,
@@ -94,12 +112,15 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     '{safeName}': safeName,
   };
 
-  const rawTokens = parseCommandTokens(commandTemplate);
+  const rawTokens = parseCommandTokens(effectiveTemplate);
   if (rawTokens.length === 0) {
     throw new Error('Sourcing command template is empty.');
   }
 
-  const resolvedTokens = rawTokens.map((tok) => {
+  const resolvedTokens = rawTokens.map((tok, idx) => {
+    if (idx === 0 && /^yt-dlp(\.exe)?$/i.test(tok) && ytdlpStatus.executablePath) {
+      return ytdlpStatus.executablePath;
+    }
     let out = tok;
     for (const [key, val] of Object.entries(replacements)) {
       out = out.split(key).join(val);

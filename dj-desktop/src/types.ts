@@ -31,6 +31,14 @@ export interface VdjQueueTrack {
   filePath: string;
 }
 
+export interface YtDlpStatus {
+  installed: boolean;
+  source: 'bundled' | 'system' | 'none';
+  executablePath: string;
+  version: string;
+  hasFfmpeg: boolean;
+}
+
 export interface AutoSyncEvent {
   tracks: LocalTrack[];
   scannedAt: string;
@@ -120,6 +128,13 @@ export interface KaraokeDesktopApi {
     pin: string;
     pinRequired: boolean;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
+  startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
+  getYtDlpStatus: () => Promise<YtDlpStatus>;
+  installYtDlp: () => Promise<YtDlpStatus>;
+  onYtDlpProgress: (
+    cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
+  ) => () => void;
+  lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;

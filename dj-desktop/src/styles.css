@@ -1210,3 +1210,39 @@ body,
     transform: rotate(360deg);
   }
 }
+
+/* First-Run Automatic yt-dlp Setup Banner */
+.setup-banner {
+  max-width: 1140px;
+  margin: 0 auto 18px;
+  background: linear-gradient(135deg, rgba(229, 193, 88, 0.14), rgba(37, 99, 235, 0.16));
+  border: 1px solid rgba(229, 193, 88, 0.42);
+  border-radius: 14px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.setup-banner-copy {
+  flex: 1;
+  min-width: 260px;
+}
+
+.progress-bar-wrap {
+  width: 100%;
+  max-width: 340px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #e5c158);
+  transition: width 0.2s linear;
+}

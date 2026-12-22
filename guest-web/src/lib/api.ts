@@ -136,6 +136,57 @@ export async function cancelPendingRequest(
   }
 }
 
+export interface AudioPreviewResult {
+  previewUrl: string | null;
+  trackName?: string;
+  artistName?: string;
+  artworkUrl?: string;
+}
+
+export async function fetchAdFreePreview(
+  gigId: string,
+  query: string
+): Promise<AudioPreviewResult> {
+  const res = await fetch(apiUrl('/api/preview', gigId, { q: query.trim() }));
+  if (!res.ok) return { previewUrl: null };
+  return (await res.json()) as AudioPreviewResult;
+}
+
+/**
+ * Primary 24/7 YouTube Karaoke search directly via Cloudflare Worker,
+ * with automatic fallback to the DJ's running laptop relay if ever needed.
+ */
+export async function searchYouTubeKaraokeHybrid(
+  gigId: string,
+  guestUid: string,
+  query: string,
+  relayOnline: boolean
+): Promise<YouTubeSearchResult[]> {
+  // 1. Try fast 24/7 Cloudflare Edge search first (never disconnects!)
+  try {
+    const directRes = await fetch(apiUrl('/api/youtube/search', gigId, { q: query.trim() }));
+    if (directRes.ok) {
+      const data = (await directRes.json()) as { results?: YouTubeSearchResult[] };
+      if (Array.isArray(data.results) && data.results.length > 0) {
+        return data.results;
+      }
+    } else if (directRes.status === 400) {
+      const errData = (await directRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Search blocked.');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.toLowerCase().includes('blocked')) {
+      throw err;
+    }
+  }
+
+  // 2. Fallback to DJ laptop relay if online
+  if (relayOnline) {
+    return searchYouTubeViaRelay(gigId, guestUid, query);
+  }
+  return [];
+}
+
 export async function searchYouTubeViaRelay(
   gigId: string,
   guestUid: string,

@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
   screen,
   shell,
   Tray,
@@ -49,6 +50,8 @@ import {
   testVirtualDjConnection,
   type VdjQueueTrack,
 } from './virtualDj';
+import { checkYtDlpStatus, installManagedYtDlp } from './ytdlpManager';
+import { refreshVirtualDjSimulator, startVirtualDjSimulator } from './vdjSimulator';
 
 let mainWindow: BrowserWindow | null = null;
 let tvOverlayWindow: BrowserWindow | null = null;
@@ -393,7 +396,9 @@ function registerIpcHandlers(): void {
   // VirtualDJ Karaoke Queue M3U sync (#EXTVDJ:<singer>...)
   ipcMain.handle('vdj:syncPlaylist', async (_e, queue: VdjQueueTrack[]) => {
     const settings = loadSettings();
-    return syncVirtualDjKaraokePlaylist(settings.vdjDocsDir, queue);
+    const res = await syncVirtualDjKaraokePlaylist(settings.vdjDocsDir, queue);
+    refreshVirtualDjSimulator(settings.vdjDocsDir).catch(() => {});
+    return res;
   });
 
   // Drag single track WITH Singer Name (#EXTVDJ:<singer>) into VirtualDJ Karaoke Sideview
@@ -447,13 +452,50 @@ function registerIpcHandlers(): void {
       } catch {
         // optional
       }
-      return exportVirtualDjQrOverlays({
+      const res = await exportVirtualDjQrOverlays({
         vdjRootDir: settings.vdjDocsDir,
         logoDataUrl,
         ...payload,
       });
+      refreshVirtualDjSimulator(settings.vdjDocsDir).catch(() => {});
+      return res;
     }
   );
+
+  // Built-in VirtualDJ Test Simulator (lets you test VDJ without owning/installing VirtualDJ!)
+  ipcMain.handle('vdj:startSimulator', async () => {
+    const settings = loadSettings();
+    return startVirtualDjSimulator(settings.vdjDocsDir);
+  });
+
+  // Automatic yt-dlp.exe detector & 1-click installer
+  ipcMain.handle('ytdlp:status', () => checkYtDlpStatus());
+
+  ipcMain.handle('ytdlp:install', async (event) => {
+    return installManagedYtDlp((progress) => {
+      event.sender.send('ytdlp:progress', progress);
+    });
+  });
+
+  // Ad-free 30s audio preview lookup for DJ Sourcing Drawer
+  ipcMain.handle('preview:lookup', async (_e, rawTitle: string) => {
+    const clean = rawTitle
+      .replace(
+        /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track)\b/gi,
+        ' '
+      )
+      .replace(/[\[\]\(\)\|•–—-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const res = await net.fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(
+        clean || rawTitle
+      )}&media=music&entity=song&limit=1`
+    );
+    if (!res.ok) return { previewUrl: null };
+    const data = (await res.json()) as { results?: Array<{ previewUrl?: string }> };
+    return { previewUrl: data.results?.[0]?.previewUrl ?? null };
+  });
 
   // Floating Always-On-Top 2nd Screen (TV / Projector) QR Overlay Window
   ipcMain.handle(
@@ -577,6 +619,27 @@ if (!gotLock) {
         runScanAndOptionalPublish(true).catch(() => {});
       }, 2500);
     }
+
+    // Unthrottled main-process keepalive so minimized/tray mode NEVER disconnects the booth relay!
+    setInterval(async () => {
+      const s = loadSettings();
+      if (!s.cloudAppUrl.trim() || !loadDjAdminKey().trim()) return;
+      try {
+        const poll = await pollCloudBooth();
+        for (const item of poll.pendingSearches) {
+          searchYouTubeKaraoke(item.query, 6)
+            .then((results) => completeCloudSearch(item.id, { status: 'done', results }))
+            .catch((err) =>
+              completeCloudSearch(item.id, {
+                status: 'error',
+                error: err instanceof Error ? err.message : 'Search failed',
+              })
+            );
+        }
+      } catch {
+        // ignore transient network drop
+      }
+    }, 15_000);
 
     app.on('activate', () => {
       showMainWindow();

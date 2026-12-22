@@ -9,6 +9,7 @@ import type { DjSettings, StoredLibraryIndex } from './store';
 import type { ScanResult } from './scanner';
 import type { BoothPollResponse } from './cloudClient';
 import type { VdjQueueTrack } from './virtualDj';
+import type { YtDlpStatus } from './ytdlpManager';
 
 export interface AutoSyncEvent {
   tracks: LocalTrack[];
@@ -78,6 +79,13 @@ export interface KaraokeDesktopApi {
     pin: string;
     pinRequired: boolean;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
+  startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
+  getYtDlpStatus: () => Promise<YtDlpStatus>;
+  installYtDlp: () => Promise<YtDlpStatus>;
+  onYtDlpProgress: (
+    cb: (data: { percent: number; receivedMb: number; totalMb: number }) => void
+  ) => () => void;
+  lookupAdFreePreview: (rawTitle: string) => Promise<{ previewUrl: string | null }>;
   toggleTvOverlay: (payload: {
     open?: boolean;
     djName: string;
@@ -131,6 +139,18 @@ const api: KaraokeDesktopApi = {
   sendTrackToVdj: (item) => ipcRenderer.invoke('vdj:sendTrack', item),
   getDefaultVdjDir: () => ipcRenderer.invoke('vdj:getDefaultDir'),
   exportVdjQrOverlays: (payload) => ipcRenderer.invoke('vdj:exportQrOverlays', payload),
+  startVdjSimulator: () => ipcRenderer.invoke('vdj:startSimulator'),
+  getYtDlpStatus: () => ipcRenderer.invoke('ytdlp:status'),
+  installYtDlp: () => ipcRenderer.invoke('ytdlp:install'),
+  onYtDlpProgress: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      data: { percent: number; receivedMb: number; totalMb: number }
+    ) => cb(data);
+    ipcRenderer.on('ytdlp:progress', listener);
+    return () => ipcRenderer.removeListener('ytdlp:progress', listener);
+  },
+  lookupAdFreePreview: (rawTitle) => ipcRenderer.invoke('preview:lookup', rawTitle),
   toggleTvOverlay: (payload) => ipcRenderer.invoke('tvOverlay:toggle', payload),
   revealFile: (filePath) => ipcRenderer.invoke('shell:revealFile', filePath),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),

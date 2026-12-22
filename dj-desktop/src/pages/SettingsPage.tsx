@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
-import { Save, FolderOpen, KeyRound, CheckCircle2, Cloud } from 'lucide-react';
-import type { DjSettings } from '../types';
+import { Save, FolderOpen, KeyRound, CheckCircle2, Cloud, DownloadCloud, Loader2, MonitorPlay } from 'lucide-react';
+import type { DjSettings, YtDlpStatus } from '../types';
 
 interface SettingsPageProps {
   settings: DjSettings;
   cloudConnected: boolean;
   cloudError: string;
+  ytdlpStatus: YtDlpStatus | null;
+  installingYtdlp: boolean;
+  ytdlpProgress: { percent: number; receivedMb: number; totalMb: number } | null;
+  onInstallYtDlp: () => Promise<void>;
+  onLaunchSimulator: () => Promise<void>;
   onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
   onSaveDjAdminKey: (key: string) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -18,6 +23,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   cloudConnected,
   cloudError,
+  ytdlpStatus,
+  installingYtdlp,
+  ytdlpProgress,
+  onInstallYtDlp,
+  onLaunchSimulator,
   onSaveSettings,
   onSaveDjAdminKey,
   onNotify,
@@ -260,9 +270,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 >
                   Test VDJ
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onLaunchSimulator}
+                  title="Opens a simulated VirtualDJ Karaoke Mode window to test everything without owning VirtualDJ"
+                >
+                  <MonitorPlay size={14} /> Launch Simulator
+                </button>
               </div>
               {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
             </label>
+
+            <div className="control-card">
+              <div>
+                <div className="label-inline">
+                  <DownloadCloud size={15} className="text-accent" />
+                  <strong>YouTube Downloader Helper (yt-dlp)</strong>
+                </div>
+                <div className="muted-xs">
+                  {ytdlpStatus?.installed
+                    ? `Installed (${ytdlpStatus.version} • ${
+                        ytdlpStatus.source === 'bundled' ? 'App Managed' : 'System PATH'
+                      })`
+                    : 'Not installed yet — click to install automatically (~23 MB) for 1-click song downloads.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${ytdlpStatus?.installed ? 'btn-secondary' : 'btn-primary'}`}
+                disabled={installingYtdlp}
+                onClick={onInstallYtDlp}
+              >
+                {installingYtdlp ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
+                  </>
+                ) : ytdlpStatus?.installed ? (
+                  'Reinstall / Update'
+                ) : (
+                  'Install Automatically'
+                )}
+              </button>
+            </div>
 
             <label className="field">
               <span>Configurable Local Sourcing Command Template (Optional)</span>

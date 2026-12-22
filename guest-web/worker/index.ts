@@ -67,7 +67,7 @@ const VALID_STATUSES = new Set<RequestStatus>([
   'declined',
 ]);
 
-const RELAY_TTL_MS = 25_000;
+const RELAY_TTL_MS = 90_000;
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024; // 20 MiB
 const REQUEST_COOLDOWN_MS = 45_000; // 45s between requests per guest/IP
 const MAX_ACTIVE_REQUESTS_PER_GUEST = 3; // Max 3 pending/approved songs per guest
@@ -223,6 +223,130 @@ async function readJsonBody<T>(request: Request, maxBytes = 64 * 1024): Promise<
   return JSON.parse(text) as T;
 }
 
+interface RawYtVideoRenderer {
+  videoId?: string;
+  title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+  ownerText?: { runs?: Array<{ text?: string }> };
+  longBylineText?: { runs?: Array<{ text?: string }> };
+  lengthText?: { simpleText?: string };
+  thumbnail?: { thumbnails?: Array<{ url?: string }> };
+}
+
+function extractYtRenderers(node: unknown, out: RawYtVideoRenderer[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      extractYtRenderers(item, out);
+      if (out.length >= 16) return;
+    }
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (obj.videoRenderer && typeof obj.videoRenderer === 'object') {
+    out.push(obj.videoRenderer as RawYtVideoRenderer);
+    if (out.length >= 16) return;
+  }
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      extractYtRenderers(val, out);
+      if (out.length >= 16) return;
+    }
+  }
+}
+
+function parseYtInitialData(html: string): unknown | null {
+  const markers = ['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = '];
+  for (const marker of markers) {
+    const idx = html.indexOf(marker);
+    if (idx === -1) continue;
+    const start = html.indexOf('{', idx + marker.length);
+    if (start === -1) continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < html.length; i++) {
+      const ch = html[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(html.slice(start, i + 1));
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function searchYouTubeDirectly(rawQuery: string, limit = 8): Promise<YouTubeSearchResult[]> {
+  const q = /\bkaraoke\b/i.test(rawQuery) ? rawQuery : `${rawQuery} karaoke`;
+  const res = await fetch(
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en&gl=GB`,
+    {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-GB,en;q=0.9',
+      },
+    }
+  );
+  if (!res.ok) return [];
+  const html = await res.text();
+  const data = parseYtInitialData(html);
+  if (!data) return [];
+
+  const renderers: RawYtVideoRenderer[] = [];
+  extractYtRenderers(data, renderers);
+
+  const hints = ['karaoke', 'sing king', 'karafun', 'stingray', 'sunfly', 'zoom karaoke'];
+  const seen = new Set<string>();
+  const scored: Array<YouTubeSearchResult & { _s: number }> = [];
+
+  for (const r of renderers) {
+    const videoId = r.videoId?.trim();
+    if (!videoId || seen.has(videoId)) continue;
+    seen.add(videoId);
+    const title = r.title?.runs?.map((x) => x.text ?? '').join('') || r.title?.simpleText || '';
+    if (!title) continue;
+    const channel = r.ownerText?.runs?.[0]?.text || r.longBylineText?.runs?.[0]?.text || '';
+    const duration = r.lengthText?.simpleText || '';
+    const thumbs = r.thumbnail?.thumbnails ?? [];
+    const thumbnail =
+      thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    const tl = title.toLowerCase();
+    const cl = channel.toLowerCase();
+    let score = 0;
+    if (tl.includes('karaoke')) score += 5;
+    if (tl.includes('lyrics')) score += 2;
+    if (hints.some((h) => cl.includes(h))) score += 4;
+
+    scored.push({
+      videoId,
+      title,
+      channel,
+      duration,
+      thumbnail,
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      _s: score,
+    });
+  }
+
+  scored.sort((a, b) => b._s - a._s);
+  return scored.slice(0, limit).map(({ _s: _omit, ...item }) => item);
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -241,6 +365,69 @@ export default {
       // 1. Health check
       if (path === '/api/health' && request.method === 'GET') {
         return jsonResponse({ ok: true, service: 'curzaoke-collection' });
+      }
+
+      // 1b. Direct 24/7 YouTube Karaoke Search (never disconnects even if DJ laptop is asleep!)
+      if (path === '/api/youtube/search' && request.method === 'GET') {
+        const q = (url.searchParams.get('q') ?? '').trim().slice(0, 120);
+        if (q.length < 2) {
+          return jsonResponse({ error: 'Query must be at least 2 characters.' }, 400);
+        }
+        const mod = moderateSearchQuery(q);
+        if (!mod.allowed) {
+          return jsonResponse({ error: mod.reason || 'Search blocked.' }, 400);
+        }
+        const results = await searchYouTubeDirectly(q, 8);
+        return jsonResponse(
+          { results },
+          200,
+          { 'Cache-Control': 'public, max-age=120' }
+        );
+      }
+
+      // 1c. Ad-Free 30-Second Audio Preview Lookup (via Apple iTunes Search API — 0 ads!)
+      if (path === '/api/preview' && request.method === 'GET') {
+        const raw = (url.searchParams.get('q') ?? '').trim().slice(0, 140);
+        if (raw.length < 2) {
+          return jsonResponse({ previewUrl: null });
+        }
+        // Strip karaoke noise words so iTunes finds the clean song preview accurately
+        const cleanTerm = raw
+          .replace(
+            /\b(karaoke|with lyrics|lyrics|instrumental|version|official|hd|hq|4k|sing king|karafun|sunfly|zoom|stingray|backing track|key|lower|higher)\b/gi,
+            ' '
+          )
+          .replace(/[\[\]\(\)\|•–—-]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const itunesRes = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(
+            cleanTerm || raw
+          )}&media=music&entity=song&limit=1`
+        );
+        if (!itunesRes.ok) {
+          return jsonResponse({ previewUrl: null });
+        }
+        const data = (await itunesRes.json()) as {
+          results?: Array<{
+            previewUrl?: string;
+            trackName?: string;
+            artistName?: string;
+            artworkUrl100?: string;
+          }>;
+        };
+        const hit = data.results?.[0];
+        return jsonResponse(
+          {
+            previewUrl: hit?.previewUrl ?? null,
+            trackName: hit?.trackName ?? '',
+            artistName: hit?.artistName ?? '',
+            artworkUrl: hit?.artworkUrl100 ?? '',
+          },
+          200,
+          { 'Cache-Control': 'public, max-age=3600' }
+        );
       }
 
       // 2. Public Gig Metadata (GET) & DJ Gig Update (PUT)

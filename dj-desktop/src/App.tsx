@@ -8,6 +8,9 @@ import {
   Mic2,
   Radio,
   CheckCircle2,
+  DownloadCloud,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   extensionToFormat,
@@ -17,7 +20,7 @@ import {
   type LocalTrack,
   type SongRequestDoc,
 } from '@karaoke-desk/shared';
-import type { DjSettings, ResolvedRequest } from './types';
+import type { DjSettings, ResolvedRequest, YtDlpStatus } from './types';
 import { playNewRequestChime } from './lib/sound';
 import { InboxPage } from './pages/InboxPage';
 import { QueuePage } from './pages/QueuePage';
@@ -54,6 +57,11 @@ export const App: React.FC = () => {
   const [scanning, setScanning] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [toast, setToast] = useState('');
+  const [ytdlpStatus, setYtdlpStatus] = useState<YtDlpStatus | null>(null);
+  const [installingYtdlp, setInstallingYtdlp] = useState(false);
+  const [ytdlpProgress, setYtdlpProgress] = useState<{ percent: number; receivedMb: number; totalMb: number } | null>(null);
+  const [dismissedSetupBanner, setDismissedSetupBanner] = useState(false);
+  const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
   const firstPollCompleted = useRef(false);
@@ -64,17 +72,20 @@ export const App: React.FC = () => {
     window.setTimeout(() => setToast(''), 3800);
   };
 
-  // Load persisted settings & local library index on boot
+  // Load persisted settings, local library index, & yt-dlp status on boot
   useEffect(() => {
     (async () => {
-      const [loadedSettings, loadedIndex] = await Promise.all([
+      const [loadedSettings, loadedIndex, dlp] = await Promise.all([
         window.karaokeApi.getSettings(),
         window.karaokeApi.getLibraryIndex(),
+        window.karaokeApi.getYtDlpStatus(),
       ]);
       setSettings(loadedSettings);
       setTracks(loadedIndex.tracks);
       setScannedAt(loadedIndex.scannedAt);
+      setYtdlpStatus(dlp);
     })();
+    return window.karaokeApi.onYtDlpProgress((prog) => setYtdlpProgress(prog));
   }, []);
 
   // Subscribe to background folder auto-sync updates
@@ -269,6 +280,63 @@ export const App: React.FC = () => {
     if (!next) return '';
     return `${next.singerName} — ${next.songTitle}`;
   }, [activeQueue]);
+
+  const handleInstallYtDlp = async () => {
+    setInstallingYtdlp(true);
+    setYtdlpProgress({ percent: 0, receivedMb: 0, totalMb: 23 });
+    try {
+      const status = await window.karaokeApi.installYtDlp();
+      setYtdlpStatus(status);
+      notify(`yt-dlp (${status.version}) installed automatically! 1-click downloads are ready.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'yt-dlp install failed.');
+    } finally {
+      setInstallingYtdlp(false);
+      setYtdlpProgress(null);
+    }
+  };
+
+  const handleQuickDownloadFromInbox = async (req: ResolvedRequest) => {
+    if (!req.youtubeUrl) {
+      setSourcingRequestId(req.id);
+      return;
+    }
+    if (ytdlpStatus && !ytdlpStatus.installed) {
+      notify('Click "Install yt-dlp Automatically" in the banner above first!');
+      return;
+    }
+    setDownloadingReqId(req.id);
+    notify(`Downloading "${req.songTitle}" for VirtualDJ…`);
+    try {
+      const res = await window.karaokeApi.runSourcingHook({
+        requestId: req.id,
+        url: req.youtubeUrl,
+        artist: req.artist,
+        title: req.songTitle,
+      });
+      if (res.exitCode === 0 && res.createdFilePath) {
+        await handleAttachLocalFile(req, res.createdFilePath, req.youtubeUrl);
+      } else {
+        notify('Download finished without a detected file — opening Sourcing Drawer for details.');
+        setSourcingRequestId(req.id);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Download failed.');
+      setSourcingRequestId(req.id);
+    } finally {
+      setDownloadingReqId(null);
+    }
+  };
+
+  const handleLaunchVdjSimulator = async () => {
+    try {
+      const res = await window.karaokeApi.startVdjSimulator();
+      await handleSaveSettings({ vdjNetworkUrl: res.url });
+      notify(`VirtualDJ Simulator started at ${res.url}! Try clicking "Send to VDJ" on any song.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not launch simulator.');
+    }
+  };
 
   const handleSaveSettings = async (partial: Partial<DjSettings>) => {
     const updated = await window.karaokeApi.saveSettings(partial);
@@ -545,14 +613,67 @@ export const App: React.FC = () => {
       </aside>
 
       <main className="workspace">
+        {ytdlpStatus && !ytdlpStatus.installed && !dismissedSetupBanner ? (
+          <div className="setup-banner">
+            <div className="setup-banner-copy">
+              <div className="label-inline">
+                <DownloadCloud size={17} className="text-accent" />
+                <strong>Optional 1-Click Setup: Install YouTube Karaoke Downloader (yt-dlp)</strong>
+              </div>
+              <div className="muted-xs" style={{ marginTop: 3 }}>
+                To automatically download guests&apos; YouTube song requests straight into VirtualDJ
+                Karaoke Mode, install the free <code>yt-dlp</code> helper (~23 MB, automatic—no
+                terminal needed).
+              </div>
+              {installingYtdlp && ytdlpProgress ? (
+                <div className="progress-bar-wrap">
+                  <div
+                    className="progress-bar-fill"
+                    style={{ width: `${ytdlpProgress.percent}%` }}
+                  />
+                </div>
+              ) : null}
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={installingYtdlp}
+                onClick={handleInstallYtDlp}
+              >
+                {installingYtdlp ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
+                  </>
+                ) : (
+                  <>
+                    <DownloadCloud size={14} /> Install Automatically
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Dismiss for now (always available in Settings)"
+                onClick={() => setDismissedSetupBanner(true)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="view-transition" key={nav}>
           {nav === 'inbox' ? (
             <InboxPage
               pendingRequests={pendingRequests}
               isConnected={cloudConnected}
+              downloadingReqId={downloadingReqId}
               onApprove={handleApprove}
               onDecline={handleDecline}
               onBlockGuest={handleBlockGuest}
+              onQuickDownload={handleQuickDownloadFromInbox}
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onAddTestRequest={handleAddTestRequest}
             />
@@ -567,6 +688,7 @@ export const App: React.FC = () => {
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}
               onSendToVdj={handleSendToVdj}
+              onLaunchSimulator={handleLaunchVdjSimulator}
               onNotify={notify}
             />
           ) : null}
@@ -603,6 +725,11 @@ export const App: React.FC = () => {
               settings={settings}
               cloudConnected={cloudConnected}
               cloudError={cloudError}
+              ytdlpStatus={ytdlpStatus}
+              installingYtdlp={installingYtdlp}
+              ytdlpProgress={ytdlpProgress}
+              onInstallYtDlp={handleInstallYtDlp}
+              onLaunchSimulator={handleLaunchVdjSimulator}
               onSaveSettings={handleSaveSettings}
               onSaveDjAdminKey={handleSaveDjAdminKey}
               onNotify={notify}
