@@ -413,9 +413,9 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                             filePath: req.localFilePath!,
                           });
                         }}
-                        title="Drag into VirtualDJ Karaoke Sideview (carries Singer Name + Song!)"
+                        title="Drag straight onto a VirtualDJ Deck, Sidelist, or Karaoke Queue!"
                       >
-                        <GripVertical size={14} /> Drag to VDJ Karaoke
+                        <GripVertical size={14} /> Drag to VDJ
                       </div>
                       {!showHistory ? (
                         <button

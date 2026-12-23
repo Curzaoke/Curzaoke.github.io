@@ -12,6 +12,7 @@ import {
   shell,
   Tray,
 } from 'electron';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -86,9 +87,43 @@ const activeSnippetIds = new Set<string>();
 
 let cachedPickDataUrl = '';
 let cachedLiarFontDataUrl = '';
+let cachedDragIcon: Electron.NativeImage | null = null;
 
 const DRAG_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAWElEQVR42mP8z8DwnwENMNJSwaiBUQNGDRg1YNSAUQNGDRg1YNSAUQPoawD7////GejJw4cP/9PTgP///zPQk0fLglEDRg0YNWDUgFEDRg0YNWDUgFED6GsAAJv5D9u57Y2eAAAAAElFTkSuQmCC';
+
+function getDragIconImage(): Electron.NativeImage {
+  if (cachedDragIcon && !cachedDragIcon.isEmpty()) {
+    return cachedDragIcon;
+  }
+  try {
+    const img = nativeImage.createFromPath(getAppIconPath());
+    if (!img.isEmpty()) {
+      cachedDragIcon = img.resize({ width: 32, height: 32, quality: 'good' });
+      return cachedDragIcon;
+    }
+  } catch {
+    // fallback below
+  }
+  cachedDragIcon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
+  return cachedDragIcon;
+}
+
+function resolveDraggableMediaPath(rawPath: string): string | null {
+  if (!rawPath || !rawPath.trim()) return null;
+  const normalized = path.resolve(rawPath.trim());
+  // VirtualDJ decks pair .mp3 + .cdg automatically when you drop the .mp3
+  if (/\.cdg$/i.test(normalized)) {
+    const pairedMp3 = normalized.replace(/\.cdg$/i, '.mp3');
+    if (fsSync.existsSync(pairedMp3)) {
+      return pairedMp3;
+    }
+  }
+  if (fsSync.existsSync(normalized)) {
+    return normalized;
+  }
+  return null;
+}
 
 function getAppIconPath(): string {
   const distIcon = path.join(__dirname, '..', 'dist', 'curzaoke-icon.png');
@@ -138,6 +173,7 @@ async function warmBrandAssetCache(): Promise<void> {
       }
     }
   }
+  getDragIconImage();
 }
 
 async function createSplashWindow(): Promise<void> {
@@ -1186,11 +1222,11 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.on('drag:start', (event, filePath: string) => {
-    if (!filePath) return;
-    const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
+    const draggablePath = resolveDraggableMediaPath(filePath);
+    if (!draggablePath) return;
     event.sender.startDrag({
-      file: filePath,
-      icon,
+      file: draggablePath,
+      icon: getDragIconImage(),
     });
   });
 
@@ -1227,18 +1263,15 @@ function registerIpcHandlers(): void {
     return res;
   });
 
-  // Drag single track WITH Singer Name (#EXTVDJ:<singer>) into VirtualDJ Karaoke Sideview
-  ipcMain.on('drag:startVdjTrack', async (event, item: VdjQueueTrack) => {
-    if (!item?.filePath) return;
-    try {
-      const settings = loadSettings();
-      const dropPath = await createSingleTrackVdjDropFile(settings.vdjDocsDir, item);
-      const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
-      event.sender.startDrag({ file: dropPath, icon });
-    } catch {
-      const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
-      event.sender.startDrag({ file: item.filePath, icon });
-    }
+  // Drag single track directly into VirtualDJ Deck 1/2, Sidelist, or Karaoke Sideview.
+  // MUST be 100% synchronous (zero await) so Windows OLE DoDragDrop captures the active mouse drag!
+  ipcMain.on('drag:startVdjTrack', (event, item: VdjQueueTrack) => {
+    const draggablePath = resolveDraggableMediaPath(item?.filePath || '');
+    if (!draggablePath) return;
+    event.sender.startDrag({
+      file: draggablePath,
+      icon: getDragIconImage(),
+    });
   });
 
   // VirtualDJ Network Control HTTP Bridge (VDJ 2023+ Extensions -> Network Control)

@@ -657,7 +657,13 @@ code,
   font-weight: 700;
   cursor: grab;
   user-select: none;
+  -webkit-user-drag: element;
+  -webkit-app-region: no-drag;
   transition: transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+.drag-pill svg {
+  pointer-events: none;
 }
 
 .drag-pill:hover {
