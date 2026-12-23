@@ -1,6 +1,7 @@
 import {
   decodeCatalog,
   type DecodedCatalog,
+  type DuetPreference,
   type GigPublicDoc,
   type SongRequestDoc,
   type YouTubeSearchResult,
@@ -21,6 +22,29 @@ export function getGigIdFromUrl(): string {
 }
 
 export function getOrCreateGuestUid(): string {
+  // Seamless browser -> installed PWA handoff: import ?uid=...&name=... once if provided
+  try {
+    const url = new URL(window.location.href);
+    const handoffUid = url.searchParams.get('uid')?.trim();
+    const handoffName = url.searchParams.get('name')?.trim();
+    let dirty = false;
+    if (handoffUid && /^[a-zA-Z0-9_-]{8,128}$/.test(handoffUid)) {
+      localStorage.setItem('kd_guest_uid', handoffUid);
+      url.searchParams.delete('uid');
+      dirty = true;
+    }
+    if (handoffName && handoffName.length >= 2) {
+      localStorage.setItem('kd_singer_name', handoffName.slice(0, 60));
+      url.searchParams.delete('name');
+      dirty = true;
+    }
+    if (dirty) {
+      window.history.replaceState({}, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+
   const existing = localStorage.getItem('kd_guest_uid');
   if (existing && existing.length >= 8) return existing;
   const fresh =
@@ -96,6 +120,8 @@ export interface SubmitRequestInput {
   youtubeTitle: string;
   notes: string;
   pin: string;
+  seekingDuet?: boolean;
+  duetPreference?: DuetPreference;
 }
 
 export async function submitSongRequest(
@@ -143,6 +169,34 @@ export async function sendOnMyWayAck(
   if (!res.ok) return null;
   const data = (await res.json().catch(() => ({}))) as { request?: SongRequestDoc };
   return data.request ?? null;
+}
+
+export async function claimDuetPartner(
+  gigId: string,
+  requestId: string,
+  guestUid: string,
+  partnerName: string
+): Promise<{ ok: boolean; combinedSinger?: string }> {
+  const res = await fetch(
+    apiUrl(`/api/requests/${encodeURIComponent(requestId)}/claim-duet`, gigId),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Guest-Uid': guestUid,
+      },
+      body: JSON.stringify({ partnerName }),
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    combinedSinger?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not join duet.');
+  }
+  return { ok: true, combinedSinger: data.combinedSinger };
 }
 
 export async function cancelPendingRequest(

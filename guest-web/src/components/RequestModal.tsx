@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
-import { Mic2, X, Lock, Sparkles, Send, Info } from 'lucide-react';
-import { moderateGuestSubmission, type PublicTrack } from '@karaoke-desk/shared';
+import { Mic2, X, Lock, Sparkles, Send, Info, Users } from 'lucide-react';
+import {
+  moderateGuestSubmission,
+  type DuetPreference,
+  type PublicTrack,
+} from '@karaoke-desk/shared';
 
 interface RequestModalProps {
   track: PublicTrack | null;
@@ -28,6 +32,8 @@ interface RequestModalProps {
     youtubeTitle: string;
     notes: string;
     pin: string;
+    seekingDuet: boolean;
+    duetPreference: DuetPreference;
   }) => Promise<void>;
 }
 
@@ -45,6 +51,8 @@ export const RequestModal: React.FC<RequestModalProps> = ({
   const [singerName, setSingerName] = useState(initialSingerName);
   const [notes, setNotes] = useState('');
   const [pin, setPin] = useState(initialPin);
+  const [seekingDuet, setSeekingDuet] = useState(false);
+  const [duetPreference, setDuetPreference] = useState<DuetPreference>('any');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -90,6 +98,8 @@ export const RequestModal: React.FC<RequestModalProps> = ({
         youtubeTitle: customDraft?.youtubeTitle ?? '',
         notes: notes.trim(),
         pin: pin.trim(),
+        seekingDuet,
+        duetPreference,
       });
       onClose();
     } catch (err) {
@@ -181,8 +191,51 @@ export const RequestModal: React.FC<RequestModalProps> = ({
             </label>
           )}
 
+          <div className={`duet-finder-card ${seekingDuet ? 'active' : ''}`}>
+            <label className="duet-checkbox-row">
+              <input
+                type="checkbox"
+                checked={seekingDuet}
+                onChange={(e) => setSeekingDuet(e.target.checked)}
+              />
+              <div>
+                <span className="label-inline">
+                  <Users size={14} className="text-gold" />
+                  <strong>Looking for a Duet Partner?</strong>
+                </span>
+                <span className="duet-sub">
+                  Ping the pub to see if someone wants to jump on the 2nd mic with you!
+                </span>
+              </div>
+            </label>
+
+            {seekingDuet ? (
+              <div className="duet-pref-row">
+                <span className="duet-pref-label">Who do you need?</span>
+                <div className="duet-pref-pills">
+                  {(
+                    [
+                      { id: 'any', label: '🎤 Anyone' },
+                      { id: 'male', label: '🎸 Male Part' },
+                      { id: 'female', label: '✨ Female Part' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`duet-pref-pill ${duetPreference === opt.id ? 'active' : ''}`}
+                      onClick={() => setDuetPreference(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
           <label className="field">
-            <span>Optional Note for the DJ (Duet partner, key change…)</span>
+            <span>Optional Note for the DJ (Key change, birthday…)</span>
             <input
               type="text"
               placeholder="e.g. Duet with Tom, key down 1, birthday!"

@@ -18,12 +18,27 @@ import {
   ArrowLeft,
   Smartphone,
   UserCheck,
+  Clock,
+  Users,
+  ExternalLink,
 } from 'lucide-react';
-import type { GigPublicDoc, PublicTrack, SongRequestDoc } from '@karaoke-desk/shared';
+import type {
+  DuetPreference,
+  GigPublicDoc,
+  OpenDuetCall,
+  PublicTrack,
+  SongRequestDoc,
+} from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
-import { matchTracksForCategory, SONG_CATEGORIES } from './lib/categories';
+import {
+  filterTracksByVocal,
+  matchTracksForCategory,
+  SONG_CATEGORIES,
+  type RouletteVocalFilter,
+} from './lib/categories';
 import {
   cancelPendingRequest,
+  claimDuetPartner,
   fetchAdFreePreview,
   fetchCatalog,
   fetchGigStatus,
@@ -107,8 +122,12 @@ export const App: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(50);
+  const [rouletteVocal, setRouletteVocal] = useState<RouletteVocalFilter>('any');
   const [rouletteTrack, setRouletteTrack] = useState<PublicTrack | null>(null);
   const [spinningRoulette, setSpinningRoulette] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [claimingDuetId, setClaimingDuetId] = useState<string | null>(null);
+  const [showPostInstallModal, setShowPostInstallModal] = useState(false);
 
   // Live gig & guest requests
   const [gig, setGig] = useState<GigPublicDoc | null>(null);
@@ -242,7 +261,7 @@ export const App: React.FC = () => {
       localStorage.setItem('kd_pwa_installed', '1');
       setPwaInstalledOnDevice(true);
       setDeferredInstallPrompt(null);
-      showToast('🎉 Curzaoke App installed! Open the blue pick on your Home Screen for lock-screen alerts.');
+      setShowPostInstallModal(true);
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
@@ -513,8 +532,20 @@ return () => {
       localStorage.setItem('kd_pwa_installed', '1');
       setPwaInstalledOnDevice(true);
       setDeferredInstallPrompt(null);
-      showToast('Curzaoke installed! Open it from your Home Screen for lock-screen alerts.');
+      setShowPostInstallModal(true);
     }
+  };
+
+  const handleLaunchInstalledApp = () => {
+    const target = new URL(window.location.href);
+    target.searchParams.set('uid', guestUid);
+    const activeName = lockedStageName || savedSingerName;
+    if (activeName) target.searchParams.set('name', activeName);
+    target.searchParams.set('tab', 'mine');
+    // On Android Chrome with launch_handler + capture_links, opening a fresh same-origin URL
+    // triggers Chrome's native "Open in Curzaoke" app handoff!
+    window.open(target.toString(), '_blank', 'noopener');
+    showToast('Tap the blue Curzaoke pick on your Home Screen if it didn’t jump straight in!');
   };
 
   const handleLockStageNameSubmit = async (e: React.FormEvent) => {
@@ -636,8 +667,10 @@ return () => window.clearInterval(timer);
     return counts;
   }, [tracks]);
 
-  const handleSpinRoulette = () => {
-    const pool = categoryTracks.length > 0 ? categoryTracks : tracks;
+  const handleSpinRoulette = (overrideVocal?: RouletteVocalFilter) => {
+    const vocalMode = overrideVocal ?? rouletteVocal;
+    const basePool = categoryTracks.length > 0 ? categoryTracks : tracks;
+    const pool = filterTracksByVocal(basePool, vocalMode);
     if (pool.length === 0) {
       setTab('new');
       return;
@@ -653,6 +686,48 @@ return () => window.clearInterval(timer);
         setSpinningRoulette(false);
       }
     }, 85);
+  };
+
+  useEffect(() => {
+    if (!gig?.lastCallEndsAt) return;
+    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [gig?.lastCallEndsAt]);
+
+  const activeLastCallLeftMs =
+    gig?.lastCallEndsAt && gig.lastCallEndsAt > nowMs ? gig.lastCallEndsAt - nowMs : 0;
+
+  const formatCountdown = (ms: number) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const myRequestIds = useMemo(() => new Set(myRequests.map((r) => r.id).filter(Boolean)), [myRequests]);
+  const visibleOpenDuets = useMemo(
+    () => (gig?.openDuets ?? []).filter((d) => !myRequestIds.has(d.requestId)),
+    [gig?.openDuets, myRequestIds]
+  );
+
+  const handleClaimDuet = async (duet: OpenDuetCall) => {
+    const myName = (lockedStageName || savedSingerName).trim();
+    if (!myName) {
+      showToast('Set your stage name first to join a duet!');
+      return;
+    }
+    setClaimingDuetId(duet.requestId);
+    try {
+      const res = await claimDuetPartner(gigId, duet.requestId, guestUid, myName);
+      showToast(
+        `🎉 You teamed up with ${duet.singerName} for "${duet.songTitle}"! (${res.combinedSinger || myName})`
+      );
+      refreshLiveState();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Someone else already claimed that duet!');
+    } finally {
+      setClaimingDuetId(null);
+    }
   };
 
   const acceptingRequests = gig?.acceptingRequests ?? true;
@@ -675,6 +750,8 @@ return () => window.clearInterval(timer);
     youtubeTitle: string;
     notes: string;
     pin: string;
+    seekingDuet?: boolean;
+    duetPreference?: DuetPreference;
   }) => {
     stopSongbookPreview();
     localStorage.setItem('kd_singer_name', payload.singerName);
@@ -988,6 +1065,54 @@ return (
             ) : null
           ) : null}
 
+          {activeLastCallLeftMs > 0 ? (
+            <div className="last-call-banner">
+              <Clock size={16} className="text-gold" />
+              <div>
+                <strong>⏰ LAST ORDERS FOR REQUESTS!</strong>
+                <span>
+                  {gig?.lastCallMessage || 'Get your final song in before closing!'} •{' '}
+                  <strong>{formatCountdown(activeLastCallLeftMs)}</strong> left
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          {visibleOpenDuets.length > 0 ? (
+            <div className="duet-callout-stack">
+              {visibleOpenDuets.slice(0, 2).map((duet) => {
+                const wantLabel =
+                  duet.duetPreference === 'male'
+                    ? 'Male Part'
+                    : duet.duetPreference === 'female'
+                      ? 'Female Part'
+                      : 'Duet Partner';
+                return (
+                  <div key={duet.requestId} className="duet-callout-banner">
+                    <div className="duet-callout-copy">
+                      <div className="duet-callout-kicker">
+                        <Users size={12} /> DUET PARTNER WANTED • {wantLabel.toUpperCase()}
+                      </div>
+                      <div className="duet-callout-text">
+                        <strong>{duet.singerName}</strong> needs a {wantLabel} for{' '}
+                        <strong>“{duet.songTitle}”</strong>
+                        {duet.artist ? ` (${duet.artist})` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={claimingDuetId === duet.requestId}
+                      onClick={() => handleClaimDuet(duet)}
+                    >
+                      {claimingDuetId === duet.requestId ? 'Joining…' : "🎤 I'll Sing It!"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
           {gig && (gig.nowSinging || (gig.queueCount ?? 0) > 0) ? (
             <div className="live-stage-ticker">
               <span className="eq-bars text-gold" aria-hidden="true">
@@ -1081,24 +1206,57 @@ return (
               ) : null}
             </div>
 
-            {/* Fun Pub Roulette + Visual Category Image Buttons */}
+            {/* Fun Pub Roulette (with Vocal Filter so Brian doesn't land on Spice Girls!) + Categories */}
             {!query && !selectedCategory ? (
               <>
-                <button
-                  type="button"
-                  className="roulette-cta"
-                  onClick={handleSpinRoulette}
-                  disabled={spinningRoulette || tracks.length === 0}
-                >
-                  <span className="roulette-icon-ring">
-                    <Dices size={22} className={spinningRoulette ? 'spin' : ''} />
-                  </span>
-                  <div className="roulette-copy">
-                    <strong>Can&apos;t Decide? Spin Me a Song!</strong>
-                    <span>Tap for an instant crowd-pleaser from the Curzaoke book</span>
+                <div className="roulette-wrap">
+                  <button
+                    type="button"
+                    className="roulette-cta"
+                    onClick={() => handleSpinRoulette()}
+                    disabled={spinningRoulette || tracks.length === 0}
+                  >
+                    <span className="roulette-icon-ring">
+                      <Dices size={22} className={spinningRoulette ? 'spin' : ''} />
+                    </span>
+                    <div className="roulette-copy">
+                      <strong>Can&apos;t Decide? Spin Me a Song!</strong>
+                      <span>
+                        {rouletteVocal === 'male'
+                          ? 'Spinning Male Vocal crowd-pleasers only'
+                          : rouletteVocal === 'female'
+                            ? 'Spinning Female Vocal crowd-pleasers only'
+                            : rouletteVocal === 'duet'
+                              ? 'Spinning Duets & Party bangers only'
+                              : 'Tap for an instant crowd-pleaser from the Curzaoke book'}
+                      </span>
+                    </div>
+                    <ArrowRight size={18} className="text-gold" />
+                  </button>
+
+                  <div className="roulette-vocal-bar" role="group" aria-label="Voice filter for roulette">
+                    {(
+                      [
+                        { id: 'any', label: '🎲 Any Voice' },
+                        { id: 'male', label: '🎸 Male' },
+                        { id: 'female', label: '✨ Female' },
+                        { id: 'duet', label: '🎤 Duet' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`vocal-filter-pill ${rouletteVocal === opt.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setRouletteVocal(opt.id);
+                          if (rouletteTrack) handleSpinRoulette(opt.id);
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
-                  <ArrowRight size={18} className="text-gold" />
-                </button>
+                </div>
 
                 {rouletteTrack ? (
                   <div className={`roulette-result ${spinningRoulette ? 'spinning' : ''}`}>
@@ -1112,7 +1270,7 @@ return (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={handleSpinRoulette}
+                          onClick={() => handleSpinRoulette()}
                         >
                           <Dices size={14} /> Spin Again
                         </button>
@@ -1572,6 +1730,40 @@ return (
                   Skip My Turn
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Smooth Post-Install PWA Handoff Modal */}
+      {showPostInstallModal ? (
+        <div className="stage-call-overlay" onClick={() => setShowPostInstallModal(false)}>
+          <div className="stage-call-card" onClick={(e) => e.stopPropagation()}>
+            <div className="stage-spotlight" aria-hidden="true" />
+            <img src="./curzaoke-pick.png" alt="Curzaoke" className="post-install-crest" />
+            <div className="stage-call-kicker">APP ADDED TO YOUR HOME SCREEN!</div>
+            <h2 className="stage-call-singer" style={{ fontSize: '1.35rem' }}>
+              Switch Into the Curzaoke App
+            </h2>
+            <p className="muted-text" style={{ marginBottom: 16 }}>
+              Your stage name &amp; queue are ready! Open the blue <strong>Curzaoke</strong> pick
+              icon on your Home Screen (or tap below) so lock-screen stage alerts buzz properly.
+            </p>
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                onClick={handleLaunchInstalledApp}
+              >
+                <ExternalLink size={16} /> Open Curzaoke App Now
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-full"
+                onClick={() => setShowPostInstallModal(false)}
+              >
+                Stay Here for Now
+              </button>
             </div>
           </div>
         </div>

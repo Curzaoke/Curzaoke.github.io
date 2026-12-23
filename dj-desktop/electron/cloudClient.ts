@@ -92,7 +92,9 @@ export async function updateCloudGig(updates: {
   pinRequired?: boolean;
   pin?: string;
   relayOnline?: boolean;
-}): Promise<{ gig: GigPublicDoc; pin: string }> {
+  lastCallMinutes?: number | null;
+  lastCallMessage?: string;
+}): Promise<{ gig: GigPublicDoc; pin: string; pushResult?: PushDispatchResult | null }> {
   return cloudRequest('/api/gig', {
     method: 'PUT',
     body: JSON.stringify(updates),

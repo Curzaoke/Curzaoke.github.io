@@ -780,6 +780,8 @@ export const App: React.FC = () => {
     pin?: string;
     venueName?: string;
     relayOnline?: boolean;
+    lastCallMinutes?: number | null;
+    lastCallMessage?: string;
   }) => {
     if (!settings) return;
     if (updates.venueName !== undefined) {
@@ -789,6 +791,16 @@ export const App: React.FC = () => {
     const res = await window.karaokeApi.updateCloudGig(updates);
     setGig(res.gig);
     setCurrentPin(res.pin);
+    if (updates.lastCallMinutes && updates.lastCallMinutes > 0) {
+      const sent = res.pushResult?.sent ?? 0;
+      notify(
+        sent > 0
+          ? `⏰ Last Call (${updates.lastCallMinutes}m) live & pushed to ${sent} guest phone${sent === 1 ? '' : 's'}!`
+          : `⏰ Last Call (${updates.lastCallMinutes}m) countdown is now live on all guest screens!`
+      );
+    } else if (updates.lastCallMinutes === null) {
+      notify('Cleared Last Call countdown.');
+    }
   };
 
   const handleNotifyUpNext = async (req: ResolvedRequest) => {

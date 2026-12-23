@@ -1587,6 +1587,203 @@ h3,
   gap: 6px;
 }
 
+/* Last Orders Countdown & Live Duet Partner Callout Banners */
+.last-call-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(220, 38, 38, 0.22));
+  border: 1.5px solid rgba(251, 191, 36, 0.65);
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.2);
+}
+
+.last-call-banner div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.last-call-banner strong {
+  font-size: 0.8rem;
+  color: #fde68a;
+  letter-spacing: 0.04em;
+}
+
+.last-call-banner span {
+  font-size: 0.76rem;
+  color: #fef3c7;
+}
+
+.duet-callout-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duet-callout-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.24), rgba(14, 24, 58, 0.92));
+  border: 1px solid rgba(96, 165, 250, 0.52);
+  text-align: left;
+}
+
+.duet-callout-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.duet-callout-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #93c5fd;
+  margin-bottom: 2px;
+}
+
+.duet-callout-text {
+  font-size: 0.8rem;
+  color: #f8fafc;
+  line-height: 1.3;
+}
+
+/* Roulette Vocal Filter Pills */
+.roulette-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roulette-vocal-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.vocal-filter-pill {
+  padding: 8px 6px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 20, 44, 0.78);
+  color: #cbd5f5;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.vocal-filter-pill.active {
+  background: linear-gradient(135deg, rgba(236, 201, 104, 0.24), rgba(37, 99, 235, 0.28));
+  border-color: rgba(236, 201, 104, 0.75);
+  color: #fde68a;
+  box-shadow: 0 4px 14px rgba(236, 201, 104, 0.18);
+}
+
+/* Duet Partner Checkbox inside Request Modal */
+.duet-finder-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 17, 38, 0.82);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.duet-finder-card.active {
+  border-color: rgba(236, 201, 104, 0.55);
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(236, 201, 104, 0.12));
+}
+
+.duet-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.duet-checkbox-row input[type='checkbox'] {
+  width: 19px;
+  height: 19px;
+  margin-top: 2px;
+  accent-color: #ecc968;
+  flex-shrink: 0;
+}
+
+.duet-checkbox-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.duet-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.duet-pref-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.duet-pref-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.duet-pref-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.duet-pref-pill {
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(5, 10, 24, 0.75);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.duet-pref-pill.active {
+  background: linear-gradient(135deg, #f5dc86, #c69422);
+  color: #050814;
+  border-color: transparent;
+}
+
+.post-install-crest {
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  margin: 0 auto 10px;
+  display: block;
+  filter: drop-shadow(0 8px 20px rgba(37, 99, 235, 0.65));
+}
+
 .field {
   display: flex;
   flex-direction: column;

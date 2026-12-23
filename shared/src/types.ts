@@ -57,6 +57,17 @@ export type RequestStatus = 'pending' | 'approved' | 'playing' | 'done' | 'decli
  * Firestore document: gigs/{gigId}
  * Publicly readable by guests; writable only by the gig's DJ owner.
  */
+export type DuetPreference = 'any' | 'male' | 'female';
+
+export interface OpenDuetCall {
+  requestId: string;
+  singerName: string;
+  songTitle: string;
+  artist: string;
+  duetPreference: DuetPreference;
+  createdAt: number;
+}
+
 export interface GigPublicDoc {
   djUid: string;
   djName: string;
@@ -68,6 +79,9 @@ export interface GigPublicDoc {
   updatedAt: number;
   nowSinging?: { singerName: string; songTitle: string; artist: string } | null;
   queueCount?: number;
+  lastCallEndsAt?: number | null;
+  lastCallMessage?: string;
+  openDuets?: OpenDuetCall[];
 }
 
 /**
@@ -101,6 +115,9 @@ export interface SongRequestDoc {
   djNote: string;
   /** 0 = Now Singing, 1 = Up Next, 2+ = position in approved queue; null if not queued. */
   queuePosition?: number | null;
+  seekingDuet?: boolean;
+  duetPreference?: DuetPreference;
+  duetPartnerName?: string;
   createdAt: number;
   updatedAt: number;
 }

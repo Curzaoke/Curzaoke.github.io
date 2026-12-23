@@ -346,3 +346,104 @@ export function categorizeTrack(track: PublicTrack): string[] {
 export function matchTracksForCategory(tracks: PublicTrack[], categoryId: string): PublicTrack[] {
   return tracks.filter((t) => categorizeTrack(t).includes(categoryId));
 }
+
+export type RouletteVocalFilter = 'any' | 'male' | 'female' | 'duet';
+
+const FEMALE_VOCAL_ARTISTS = [
+  'spice girls', 'adele', 'whitney houston', 'celine dion', 'mariah carey', 'taylor swift',
+  'dua lipa', 'chappell roan', 'sabrina carpenter', 'olivia rodrigo', 'billie eilish',
+  'miley cyrus', 'ariana grande', 'lady gaga', 'katy perry', 'lizzo', 'doja cat', 'sza',
+  'charli xcx', 'beyonce', 'rihanna', 'britney spears', 'madonna', 'cyndi lauper', 'cher',
+  'tlc', 'shania twain', 'kylie minogue', 'dolly parton', 'patsy cline', 'gloria gaynor',
+  'tina turner', 'bonnie tyler', 'kelly clarkson', 'christina aguilera', 'sinead',
+  'cranberries', 'paramore', 'pink', 'p!nk', 'amy winehouse', 'alanis morissette',
+  'avril lavigne', 'alicia keys', 'aretha franklin', 'diana ross', 'blondie', 'kate bush',
+  'carly rae jepsen', 'ellie goulding', 'jessie j', 'leona lewis', 'little mix',
+  'girls aloud', 'sugababes', 'destinys child', 'en vogue', 'no doubt', 'gwen stefani',
+  'evanescence', 'heart', 'pat benatar', 'joan jett', 'stevie nicks', 'carole king',
+  'barbra streisand', 'dusty springfield', 'cilla black', 'lulu', 'paloma faith',
+  'florence', 'lana del rey', 'lorde', 'halsey', 'meghan trainor', 'sia', 'dido',
+  'natasha bedingfield', 'kelly rowland', 'nelly furtado', 'shakira', 'jennifer lopez',
+  'selena gomez', 'demi lovato', 'anne-marie', 'rita ora', 'becky hill', 'raye',
+  'kacey musgraves', 'carrie underwood', 'miranda lambert', 'rebecca black', 'abba',
+  'vengaboys', 'aqua', 'steps', 's club', 'bananarama', 'pointersisters', 'pointer sisters',
+  'supremes', 'bangles', 'go-gos', 'corrs', 'roxette', 'cardigans', 'sixpence',
+  'female version', '(female)', '[female]',
+];
+
+const MALE_VOCAL_ARTISTS = [
+  'queen', 'neil diamond', 'bon jovi', 'journey', 'elton john', 'robbie williams',
+  'oasis', 'frank sinatra', 'elvis', 'stevie wonder', 'toto', 'van morrison',
+  'lynyrd skynyrd', 'john denver', 'billy joel', 'beatles', 'tom jones', 'lewis capaldi',
+  'sam smith', 'john legend', 'meat loaf', 'aerosmith', 'prince', 'bruno mars',
+  'foreigner', 'coldplay', 'leonard cohen', 'ed sheeran', 'harry styles', 'the weeknd',
+  'noah kahan', 'benson boone', 'teddy swims', 'the killers', 'arctic monkeys', 'green day',
+  'blink 182', 'blink-182', 'ac/dc', 'acdc', 'foo fighters', 'nirvana', 'red hot chili',
+  'kings of leon', 'blur', 'kaiser chiefs', 'pulp', 'guns n roses', 'bryan adams',
+  'metallica', 'linkin park', 'my chemical romance', 'fall out boy', 'stereophonics',
+  'the darkness', 'tenacious d', 'backstreet boys', 'george michael', 'wham', 'rick astley',
+  'take that', 'a-ha', 'erasure', 'pet shop boys', 'phil collins', 'lionel richie',
+  'michael jackson', 'earth wind', 'bee gees', 'village people', 'proclaimers', 'dexys',
+  'david bowie', 'bruce springsteen', 'rod stewart', 'eric clapton', 'bob marley',
+  'johnny cash', 'garth brooks', 'luke combs', 'morgan wallen', 'chris stapleton',
+  'post malone', 'justin timberlake', 'justin bieber', 'shawn mendes', 'charlie puth',
+  'marvin gaye', 'otis redding', 'bill withers', 'ray charles', 'dean martin',
+  'michael buble', 'george ezra', 'james arthur', 'calum scott', 'paolo nutini',
+  'rag n bone', 'hozier', 'vance joy', 'mumford', 'imagine dragons', 'maroon 5',
+  'one direction', 'westlife', 'boyzone', 'blue', 'mcfly', 'busted', 'kasabian',
+  'stone roses', 'smiths', 'the cure', 'u2', 'r.e.m.', 'pearl jam', 'nickelback',
+  'creed', 'matchbox twenty', 'counting crows', 'goo goo dolls', 'wheatus', 'fountains of wayne',
+  'smash mouth', 'sum 41', 'offspring', 'weezer', 'rolling stones', 'led zeppelin',
+  'pink floyd', 'dire straits', 'police', 'sting', 'genesis', 'inxs', 'crowded house',
+  'paul simon', 'cat stevens', 'don mclean', 'james taylor', 'barry manilow', 'engelbert',
+  'tony christie', 'barry white', 'al green', 'luther vandross', 'usher', 'ne-yo',
+  'drake', 'eminem', 'outkast', 'pitbull', 'flo rida', 'akon', 'sean paul',
+  'male version', '(male)', '[male]',
+];
+
+const DUET_MARKERS = [
+  'duet', ' & ', ' feat ', ' feat. ', ' ft ', ' ft. ', ' with ',
+  'summer nights', 'youre the one that i want', 'shallow', 'islands in the stream',
+  'dont go breaking my heart', 'time of my life', 'fairytale of new york',
+  'a whole new world', 'aint no mountain', 'i got you babe', 'picture',
+  'love shack', 'dead ringer for love', 'especially for you', 'up where we belong',
+  'endless love', 'senorita', 'die with a smile', 'under pressure', 'stop draggin',
+];
+
+export function inferTrackVocalStyle(track: PublicTrack): 'male' | 'female' | 'duet' | 'unknown' {
+  const hay = normalizeForSearch(`${track.artist} ${track.title} ${track.brand}`);
+  const raw = `${track.artist} ${track.title}`.toLowerCase();
+
+  if (DUET_MARKERS.some((kw) => raw.includes(kw) || hay.includes(normalizeForSearch(kw)))) {
+    // Avoid classifying band names like "Guns N Roses" or "Mumford & Sons" as duets unless duet song
+    if (!/\b(guns n|mumford|simon & garfunkel|earth wind|hall & oates|florence and the machine|belle and sebastian|kool & the gang|kc & the sunshine|derek & the dominos)\b/i.test(raw)) {
+      return 'duet';
+    }
+  }
+  if (FEMALE_VOCAL_ARTISTS.some((kw) => hay.includes(normalizeForSearch(kw)))) {
+    return 'female';
+  }
+  if (MALE_VOCAL_ARTISTS.some((kw) => hay.includes(normalizeForSearch(kw)))) {
+    return 'male';
+  }
+  return 'unknown';
+}
+
+export function filterTracksByVocal(
+  tracks: PublicTrack[],
+  vocal: RouletteVocalFilter
+): PublicTrack[] {
+  if (vocal === 'any') return tracks;
+  const exact = tracks.filter((t) => inferTrackVocalStyle(t) === vocal);
+  if (exact.length > 0) return exact;
+  // Soft fallback: exclude the opposite gender so Brian still never lands on Spice Girls!
+  if (vocal === 'male') {
+    const nonFemale = tracks.filter((t) => inferTrackVocalStyle(t) !== 'female');
+    return nonFemale.length > 0 ? nonFemale : tracks;
+  }
+  if (vocal === 'female') {
+    const nonMale = tracks.filter((t) => inferTrackVocalStyle(t) !== 'male');
+    return nonMale.length > 0 ? nonMale : tracks;
+  }
+  return tracks;
+}

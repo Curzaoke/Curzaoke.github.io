@@ -11,6 +11,7 @@ import {
   ImageDown,
   Dices,
   CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import type { GigPublicDoc } from '@karaoke-desk/shared';
 import type { DjSettings } from '../types';
@@ -28,6 +29,8 @@ interface QrPageProps {
     pin?: string;
     venueName?: string;
     relayOnline?: boolean;
+    lastCallMinutes?: number | null;
+    lastCallMessage?: string;
   }) => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -48,6 +51,23 @@ export const QrPage: React.FC<QrPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [tvOpen, setTvOpen] = useState(false);
   const [exportingVdj, setExportingVdj] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const activeLastCallEndsAt =
+    gig?.lastCallEndsAt && gig.lastCallEndsAt > nowMs ? gig.lastCallEndsAt : null;
+
+  useEffect(() => {
+    if (!gig?.lastCallEndsAt) return;
+    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [gig?.lastCallEndsAt]);
+
+  const formatCountdown = (msLeft: number) => {
+    const totalSec = Math.max(0, Math.floor(msLeft / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     setVenueName(gig?.venueName ?? settings.venueName);
@@ -355,6 +375,66 @@ export const QrPage: React.FC<QrPageProps> = ({
             >
               {gig?.acceptingRequests ? 'OPEN' : 'PAUSED'}
             </button>
+          </div>
+
+          <div className="control-card-col">
+            <div className="row-between">
+              <div>
+                <div className="label-inline">
+                  <Clock size={15} className="text-amber" />
+                  <strong>Last Orders / Last Call Alert</strong>
+                </div>
+                <div className="muted-xs">
+                  {activeLastCallEndsAt
+                    ? `Live countdown on all guest phones — auto-pauses requests in ${formatCountdown(
+                        activeLastCallEndsAt - nowMs
+                      )}!`
+                    : 'Broadcast a push alert & countdown timer to the pub before automatically closing requests.'}
+                </div>
+              </div>
+              {activeLastCallEndsAt ? (
+                <span className="pill pill-amber">
+                  ⏰ {formatCountdown(activeLastCallEndsAt - nowMs)} left
+                </span>
+              ) : null}
+            </div>
+            <div className="btn-row wrap" style={{ marginTop: 10 }}>
+              {[15, 30, 45].map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={!isConnected || saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await onUpdateGigControls({ lastCallMinutes: mins });
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  ⏰ Last {mins} Mins
+                </button>
+              ))}
+              {activeLastCallEndsAt ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs text-red"
+                  disabled={!isConnected || saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await onUpdateGigControls({ lastCallMinutes: null });
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  Cancel Last Call
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="control-card">

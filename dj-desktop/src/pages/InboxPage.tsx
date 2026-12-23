@@ -165,6 +165,19 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                         <Youtube size={12} /> YouTube Linked
                       </span>
                     ) : null}
+                    {req.seekingDuet ? (
+                      <span className={`pill ${req.duetPartnerName ? 'pill-green' : 'pill-cyan'}`}>
+                        {req.duetPartnerName
+                          ? `🤝 Duet Matched: ${req.duetPartnerName}`
+                          : `🤝 Seeking ${
+                              req.duetPreference === 'male'
+                                ? 'Male Part'
+                                : req.duetPreference === 'female'
+                                  ? 'Female Part'
+                                  : 'Duet Partner'
+                            }`}
+                      </span>
+                    ) : null}
                   </div>
                   <span className="time-label">
                     {new Date(req.createdAt).toLocaleTimeString([], {

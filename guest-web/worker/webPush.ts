@@ -15,7 +15,7 @@ export interface WebPushPayload {
   body: string;
   tag?: string;
   url?: string;
-  mode?: 'now' | 'next' | 'missed' | 'test';
+  mode?: 'now' | 'next' | 'missed' | 'test' | 'last_call' | 'duet' | 'duet_matched';
   requestId?: string;
   gigId?: string;
   guestUid?: string;

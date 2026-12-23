@@ -3,7 +3,9 @@ import {
   moderateSearchQuery,
   normalizeForSearch,
   type BlockedGuestDoc,
+  type DuetPreference,
   type GigPublicDoc,
+  type OpenDuetCall,
   type RequestStatus,
   type SongRequestDoc,
   type YouTubeSearchResult,
@@ -140,6 +142,66 @@ async function notifyGuestWebPush(
   }
 }
 
+async function broadcastRoomWebPush(
+  env: WorkerEnv,
+  gigId: string,
+  payload: WebPushPayload,
+  excludeGuestUid?: string
+): Promise<PushDispatchSummary> {
+  const pubKey = env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
+  const privJwk = env.VAPID_PRIVATE_JWK || '';
+  if (!pubKey || !privJwk) {
+    return { subscriptions: 0, sent: 0, failed: 0, lastStatus: 0 };
+  }
+
+  try {
+    const subs = excludeGuestUid
+      ? await env.DB.prepare(
+          `SELECT id, endpoint, p256dh, auth FROM push_subscriptions
+           WHERE gig_id = ? AND guest_uid != ? ORDER BY created_at DESC LIMIT 60`
+        )
+          .bind(gigId, excludeGuestUid)
+          .all<{ id: string; endpoint: string; p256dh: string; auth: string }>()
+      : await env.DB.prepare(
+          `SELECT id, endpoint, p256dh, auth FROM push_subscriptions
+           WHERE gig_id = ? ORDER BY created_at DESC LIMIT 60`
+        )
+          .bind(gigId)
+          .all<{ id: string; endpoint: string; p256dh: string; auth: string }>();
+
+    const rows = subs.results ?? [];
+    let sent = 0;
+    let failed = 0;
+    let lastStatus = 0;
+    let errorDetail: string | undefined;
+
+    await Promise.all(
+      rows.map(async (sub) => {
+        const res = await sendWebPushNotification(sub, payload, pubKey, privJwk);
+        lastStatus = res.status;
+        if (res.ok) {
+          sent += 1;
+        } else {
+          failed += 1;
+          errorDetail = res.errorDetail;
+          if (res.gone) {
+            await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
+          }
+        }
+      })
+    );
+    return { subscriptions: rows.length, sent, failed, lastStatus, errorDetail };
+  } catch (err) {
+    return {
+      subscriptions: 0,
+      sent: 0,
+      failed: 1,
+      lastStatus: 0,
+      errorDetail: err instanceof Error ? err.message : 'Broadcast error',
+    };
+  }
+}
+
 interface GigRow {
   gig_id: string;
   dj_name: string;
@@ -150,6 +212,8 @@ interface GigRow {
   relay_online: number;
   relay_last_seen: number;
   catalog_updated_at: string;
+  last_call_ends_at?: number;
+  last_call_message?: string;
   updated_at: number;
 }
 
@@ -169,6 +233,10 @@ interface RequestRow {
   notes: string;
   status: string;
   dj_note: string;
+  seeking_duet?: number;
+  duet_preference?: string;
+  duet_partner_name?: string;
+  duet_partner_uid?: string;
   created_at: number;
   updated_at: number;
 }
@@ -347,17 +415,27 @@ async function ensureGigRow(db: D1Database, gigId: string): Promise<GigRow> {
 }
 
 function toPublicGig(row: GigRow): GigPublicDoc {
-  const relayFresh = row.relay_online === 1 && Date.now() - row.relay_last_seen <= RELAY_TTL_MS;
+  const now = Date.now();
+  const relayFresh = row.relay_online === 1 && now - row.relay_last_seen <= RELAY_TTL_MS;
+  const lastCallEndsAt = Number(row.last_call_ends_at ?? 0) || null;
+  const lastCallExpired = Boolean(lastCallEndsAt && now >= lastCallEndsAt);
   return {
     djUid: 'dj',
     djName: row.dj_name,
     venueName: row.venue_name,
-    acceptingRequests: row.accepting_requests === 1,
+    acceptingRequests: row.accepting_requests === 1 && !lastCallExpired,
     pinRequired: row.pin_required === 1,
     relayOnline: relayFresh,
     catalogUpdatedAt: row.catalog_updated_at,
+    lastCallEndsAt: lastCallExpired ? null : lastCallEndsAt,
+    lastCallMessage: lastCallExpired ? '' : row.last_call_message || '',
     updatedAt: row.updated_at,
   };
+}
+
+function normalizeDuetPreference(raw: unknown): DuetPreference {
+  if (raw === 'male' || raw === 'female') return raw;
+  return 'any';
 }
 
 function toRequestDoc(row: RequestRow): SongRequestDoc & { id: string } {
@@ -378,6 +456,9 @@ function toRequestDoc(row: RequestRow): SongRequestDoc & { id: string } {
       ? row.status
       : 'pending') as RequestStatus,
     djNote: row.dj_note,
+    seekingDuet: Number(row.seeking_duet ?? 0) === 1,
+    duetPreference: normalizeDuetPreference(row.duet_preference),
+    duetPartnerName: row.duet_partner_name || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -724,7 +805,7 @@ export default {
 
       if (path === '/api/gig') {
         if (request.method === 'GET') {
-          const [row, stageRow, countRow] = await Promise.all([
+          const [row, stageRow, countRow, duetRows] = await Promise.all([
             ensureGigRow(env.DB, gigId),
             env.DB.prepare(
               `SELECT singer_name, song_title, artist FROM requests
@@ -738,7 +819,48 @@ export default {
             )
               .bind(gigId)
               .first<{ c: number }>(),
+            env.DB.prepare(
+              `SELECT id, singer_name, song_title, artist, duet_preference, created_at FROM requests
+               WHERE gig_id = ? AND seeking_duet = 1 AND duet_partner_name = '' AND status IN ('pending', 'approved')
+               ORDER BY created_at DESC LIMIT 6`
+            )
+              .bind(gigId)
+              .all<{
+                id: string;
+                singer_name: string;
+                song_title: string;
+                artist: string;
+                duet_preference: string;
+                created_at: number;
+              }>()
+              .catch(() => ({ results: [] })),
           ]);
+
+          const now = Date.now();
+          if (
+            Number(row.last_call_ends_at ?? 0) > 0 &&
+            now >= Number(row.last_call_ends_at ?? 0) &&
+            row.accepting_requests === 1
+          ) {
+            await env.DB.prepare(
+              `UPDATE gigs SET accepting_requests = 0, last_call_ends_at = 0, last_call_message = '', updated_at = ? WHERE gig_id = ?`
+            )
+              .bind(now, gigId)
+              .run()
+              .catch(() => {});
+            row.accepting_requests = 0;
+            row.last_call_ends_at = 0;
+            row.last_call_message = '';
+          }
+
+          const openDuets: OpenDuetCall[] = (duetRows.results ?? []).map((d) => ({
+            requestId: d.id,
+            singerName: d.singer_name,
+            songTitle: d.song_title,
+            artist: d.artist,
+            duetPreference: normalizeDuetPreference(d.duet_preference),
+            createdAt: d.created_at,
+          }));
 
           return jsonResponse({
             gig: {
@@ -751,6 +873,7 @@ export default {
                   }
                 : null,
               queueCount: Number(countRow?.c ?? 0),
+              openDuets,
             },
           });
         }
@@ -767,6 +890,8 @@ export default {
             pinRequired?: boolean;
             pin?: string;
             relayOnline?: boolean;
+            lastCallMinutes?: number | null;
+            lastCallMessage?: string;
           }>(request);
 
           const now = Date.now();
@@ -778,7 +903,7 @@ export default {
             typeof body.venueName === 'string'
               ? body.venueName.trim().slice(0, 100)
               : current.venue_name;
-          const acceptingRequests =
+          let acceptingRequests =
             typeof body.acceptingRequests === 'boolean'
               ? body.acceptingRequests
                 ? 1
@@ -799,10 +924,30 @@ export default {
                 : 0
               : current.relay_online;
 
+          let lastCallEndsAt = Number(current.last_call_ends_at ?? 0);
+          let lastCallMessage = current.last_call_message ?? '';
+          let lastCallBroadcastMins = 0;
+
+          if (body.lastCallMinutes !== undefined) {
+            if (body.lastCallMinutes === null || body.lastCallMinutes <= 0) {
+              lastCallEndsAt = 0;
+              lastCallMessage = '';
+            } else {
+              const mins = Math.max(5, Math.min(120, Math.round(body.lastCallMinutes)));
+              lastCallEndsAt = now + mins * 60_000;
+              lastCallMessage =
+                (body.lastCallMessage ?? '').trim().slice(0, 120) ||
+                `Last ${mins} mins to get your karaoke requests in!`;
+              acceptingRequests = 1;
+              lastCallBroadcastMins = mins;
+            }
+          }
+
           await env.DB.prepare(
             `UPDATE gigs
              SET dj_name = ?, venue_name = ?, accepting_requests = ?, pin_required = ?,
-                 pin = ?, relay_online = ?, relay_last_seen = ?, updated_at = ?
+                 pin = ?, relay_online = ?, relay_last_seen = ?, last_call_ends_at = ?,
+                 last_call_message = ?, updated_at = ?
              WHERE gig_id = ?`
           )
             .bind(
@@ -813,14 +958,35 @@ export default {
               pin,
               relayOnline,
               relayOnline === 1 ? now : current.relay_last_seen,
+              lastCallEndsAt,
+              lastCallMessage,
               now,
               gigId
             )
             .run();
 
+          let pushResult: PushDispatchSummary | null = null;
+          if (lastCallBroadcastMins > 0) {
+            pushResult = await broadcastRoomWebPush(env, gigId, {
+              title: `⏰ LAST ORDERS AT ${djName.toUpperCase()}!`,
+              body: `Only ${lastCallBroadcastMins} minutes left to get your karaoke requests in — tap to pick your final song!`,
+              tag: `curzaoke-last-call-${now}`,
+              url: './',
+              mode: 'last_call',
+            });
+          }
+
           const updated = await ensureGigRow(env.DB, gigId);
-          console.log(JSON.stringify({ message: 'gig updated', gigId, acceptingRequests, pinRequired }));
-          return jsonResponse({ gig: toPublicGig(updated), pin: updated.pin });
+          console.log(
+            JSON.stringify({
+              message: 'gig updated',
+              gigId,
+              acceptingRequests,
+              pinRequired,
+              lastCallBroadcastMins,
+            })
+          );
+          return jsonResponse({ gig: toPublicGig(updated), pin: updated.pin, pushResult });
         }
       }
 
@@ -1520,8 +1686,17 @@ export default {
           const gig = await ensureGigRow(env.DB, gigId);
           const isDj = await isDjAuthorized(request, env);
 
-          if (!isDj && gig.accepting_requests !== 1) {
-            return jsonResponse({ error: 'Requests are currently paused by the DJ.' }, 403);
+          const lastCallCutoff =
+            Number(gig.last_call_ends_at ?? 0) > 0 && Date.now() >= Number(gig.last_call_ends_at ?? 0);
+          if (!isDj && (gig.accepting_requests !== 1 || lastCallCutoff)) {
+            return jsonResponse(
+              {
+                error: lastCallCutoff
+                  ? 'Last orders for karaoke requests has now closed for tonight!'
+                  : 'Requests are currently paused by the DJ.',
+              },
+              403
+            );
           }
 
           const body = await readJsonBody<{
@@ -1536,6 +1711,8 @@ export default {
             youtubeTitle?: string;
             notes?: string;
             pin?: string;
+            seekingDuet?: boolean;
+            duetPreference?: DuetPreference;
           }>(request);
 
           if (!isDj && gig.pin_required === 1) {
@@ -1704,12 +1881,15 @@ export default {
           const brand = (body.brand ?? '').trim().slice(0, 60);
           const youtubeUrl = normalizeYouTubeUrl(body.youtubeUrl);
           const youtubeTitle = (body.youtubeTitle ?? '').trim().slice(0, 200);
+          const seekingDuet = Boolean(body.seekingDuet);
+          const duetPreference = normalizeDuetPreference(body.duetPreference);
 
           await env.DB.prepare(
             `INSERT INTO requests
              (id, gig_id, guest_uid, ip_hash, singer_name, song_title, artist, track_id, brand, in_library,
-              youtube_url, youtube_title, notes, status, dj_note, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`
+              youtube_url, youtube_title, notes, status, dj_note, seeking_duet, duet_preference,
+              duet_partner_name, duet_partner_uid, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, '', '', ?, ?)`
           )
             .bind(
               id,
@@ -1725,12 +1905,41 @@ export default {
               youtubeUrl,
               youtubeTitle,
               notes,
+              seekingDuet ? 1 : 0,
+              duetPreference,
               now,
               now
             )
             .run();
 
-          console.log(JSON.stringify({ message: 'request created', gigId, requestId: id, inLibrary }));
+          if (seekingDuet) {
+            const prefLabel =
+              duetPreference === 'male'
+                ? 'Male Part'
+                : duetPreference === 'female'
+                  ? 'Female Part'
+                  : 'Duet Partner';
+            await broadcastRoomWebPush(
+              env,
+              gigId,
+              {
+                title: `🤝 Duet Partner Wanted at ${gig.dj_name}!`,
+                body: `${effectiveSingerName} is looking for a ${prefLabel} to sing "${songTitle}"${
+                  artist ? ` (${artist})` : ''
+                } — tap to jump in!`,
+                tag: `curzaoke-duet-${id}`,
+                url: './',
+                mode: 'duet',
+                requestId: id,
+                gigId,
+              },
+              guestUid
+            );
+          }
+
+          console.log(
+            JSON.stringify({ message: 'request created', gigId, requestId: id, inLibrary, seekingDuet })
+          );
 
           return jsonResponse(
             {
@@ -1749,6 +1958,9 @@ export default {
                 pin: '',
                 status: 'pending',
                 djNote: '',
+                seekingDuet,
+                duetPreference,
+                duetPartnerName: '',
                 createdAt: now,
                 updatedAt: now,
               } satisfies SongRequestDoc & { id: string },
@@ -1756,6 +1968,106 @@ export default {
             201
           );
         }
+      }
+
+      // 7a. Claim an Open Duet Partner Spot ("I'll Sing It!")
+      const claimDuetMatch = path.match(/^\/api\/requests\/([a-zA-Z0-9_-]{1,64})\/claim-duet$/);
+      if (claimDuetMatch && request.method === 'POST') {
+        const requestId = claimDuetMatch[1];
+        const guestUid = (
+          request.headers.get('X-Guest-Uid') ??
+          url.searchParams.get('guestUid') ??
+          ''
+        ).trim();
+        if (!guestUid) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+
+        const existing = await env.DB.prepare(
+          `SELECT * FROM requests WHERE id = ? AND gig_id = ?`
+        )
+          .bind(requestId, gigId)
+          .first<RequestRow>();
+
+        if (!existing || Number(existing.seeking_duet ?? 0) !== 1) {
+          return jsonResponse({ error: 'This duet call is no longer open.' }, 404);
+        }
+        if (existing.duet_partner_name) {
+          return jsonResponse(
+            { error: `${existing.duet_partner_name} already claimed this duet!` },
+            409
+          );
+        }
+        if (existing.guest_uid === guestUid) {
+          return jsonResponse({ error: 'You cannot volunteer for your own duet call!' }, 400);
+        }
+
+        const ipHash = await hashClientIp(request, `${gigId}:${env.DJ_ADMIN_KEY.slice(0, 8)}`);
+        const now = Date.now();
+        const banRow = ipHash
+          ? await env.DB.prepare(
+              `SELECT id, permanent, created_at FROM blocked_guests
+               WHERE gig_id = ? AND active = 1 AND (guest_uid = ? OR ip_hash = ?)
+               ORDER BY permanent DESC, created_at DESC LIMIT 1`
+            )
+              .bind(gigId, guestUid, ipHash)
+              .first<{ id: string; permanent?: number; created_at: number }>()
+          : await env.DB.prepare(
+              `SELECT id, permanent, created_at FROM blocked_guests
+               WHERE gig_id = ? AND active = 1 AND guest_uid = ?
+               ORDER BY permanent DESC, created_at DESC LIMIT 1`
+            )
+              .bind(gigId, guestUid)
+              .first<{ id: string; permanent?: number; created_at: number }>();
+
+        if (banRow && (Number(banRow.permanent ?? 0) === 1 || now - banRow.created_at < TONIGHT_BAN_MS)) {
+          return jsonResponse({ error: 'Your device is currently paused from requests.' }, 403);
+        }
+
+        const body = await readJsonBody<{ partnerName?: string }>(request).catch(() => ({
+          partnerName: '',
+        }));
+        const profileRow = await env.DB.prepare(
+          `SELECT singer_name FROM guest_profiles WHERE gig_id = ? AND guest_uid = ?`
+        )
+          .bind(gigId, guestUid)
+          .first<{ singer_name: string }>();
+
+        const partnerName = (profileRow?.singer_name || body.partnerName || '').trim().slice(0, 50);
+        if (partnerName.length < 2) {
+          return jsonResponse({ error: 'Set your stage name first to volunteer!' }, 400);
+        }
+
+        const combinedSinger = `${existing.singer_name} & ${partnerName}`.slice(0, 80);
+        await env.DB.prepare(
+          `UPDATE requests
+           SET singer_name = ?, duet_partner_name = ?, duet_partner_uid = ?, updated_at = ?
+           WHERE id = ? AND gig_id = ? AND duet_partner_name = ''`
+        )
+          .bind(combinedSinger, partnerName, guestUid, now, requestId, gigId)
+          .run();
+
+        // Notify the original requester that they've got a duet partner!
+        await notifyGuestWebPush(env, gigId, existing.guest_uid, {
+          title: `🎉 Duet Partner Found!`,
+          body: `${partnerName} just teamed up with you to sing "${existing.song_title}"!`,
+          tag: `curzaoke-duet-matched-${requestId}`,
+          url: './?tab=mine',
+          mode: 'duet_matched',
+          requestId,
+          gigId,
+        });
+
+        const updated = await env.DB.prepare(`SELECT * FROM requests WHERE id = ? AND gig_id = ?`)
+          .bind(requestId, gigId)
+          .first<RequestRow>();
+
+        return jsonResponse({
+          ok: true,
+          partnerName,
+          combinedSinger,
+          request: updated ? toRequestDoc(updated) : null,
+        });
       }
 
       // 7. Single Request Update / Delete / Guest Quick-Reply Bounce-Back ("On My Way!", "Need 1 Min!", "Skip Me")

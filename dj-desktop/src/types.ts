@@ -106,7 +106,13 @@ export interface KaraokeDesktopApi {
     pinRequired?: boolean;
     pin?: string;
     relayOnline?: boolean;
-  }) => Promise<{ gig: GigPublicDoc; pin: string }>;
+    lastCallMinutes?: number | null;
+    lastCallMessage?: string;
+  }) => Promise<{
+    gig: GigPublicDoc;
+    pin: string;
+    pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
+  }>;
   updateCloudRequest: (
     requestId: string,
     updates: Partial<

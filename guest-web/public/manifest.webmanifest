@@ -11,6 +11,7 @@
   "background_color": "#040816",
   "theme_color": "#040816",
   "prefer_related_applications": false,
+  "capture_links": "existing-client-navigate",
   "launch_handler": {
     "client_mode": ["focus-existing", "auto"]
   },

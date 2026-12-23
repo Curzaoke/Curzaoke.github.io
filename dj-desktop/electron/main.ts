@@ -1112,6 +1112,8 @@ function registerIpcHandlers(): void {
         pinRequired?: boolean;
         pin?: string;
         relayOnline?: boolean;
+        lastCallMinutes?: number | null;
+        lastCallMessage?: string;
       }
     ) => updateCloudGig(updates)
   );

@@ -358,6 +358,19 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                         <Mic2 size={11} /> Now Singing
                       </span>
                     ) : null}
+                    {req.seekingDuet ? (
+                      <span className={`pill ${req.duetPartnerName ? 'pill-green' : 'pill-amber'}`}>
+                        {req.duetPartnerName
+                          ? `🤝 Duet: ${req.duetPartnerName}`
+                          : `🤝 Needs ${
+                              req.duetPreference === 'male'
+                                ? 'Male Part'
+                                : req.duetPreference === 'female'
+                                  ? 'Female Part'
+                                  : 'Duet Partner'
+                            }`}
+                      </span>
+                    ) : null}
                     {getStageTimerBadge(req)}
                     {req.status === 'declined' ? (
                       <span
