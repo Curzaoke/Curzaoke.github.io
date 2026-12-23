@@ -1784,6 +1784,88 @@ h3,
   filter: drop-shadow(0 8px 20px rgba(37, 99, 235, 0.65));
 }
 
+/* Closed / Next Show VIP Promo Card & Footer Socials */
+.closed-promo-card {
+  width: 100%;
+  padding: 16px 15px;
+  border-radius: 18px;
+  background: linear-gradient(150deg, rgba(17, 30, 70, 0.96), rgba(7, 11, 26, 0.98));
+  border: 1.5px solid rgba(236, 201, 104, 0.62);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55), 0 0 22px rgba(236, 201, 104, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.closed-promo-kicker {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #fde68a;
+}
+
+.closed-promo-when {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.closed-promo-msg {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: #cbd5f5;
+  max-width: 440px;
+}
+
+.promo-social-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.promo-social-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.promo-social-btn:active {
+  transform: scale(0.96);
+}
+
+.promo-social-gold {
+  background: linear-gradient(135deg, #f5dc86, #c69422);
+  color: #050814;
+  border-color: transparent;
+}
+
+.footer-socials {
+  margin: 22px auto 40px;
+  padding: 12px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
 .field {
   display: flex;
   flex-direction: column;

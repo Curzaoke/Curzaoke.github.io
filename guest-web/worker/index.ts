@@ -4,6 +4,7 @@ import {
   normalizeForSearch,
   type BlockedGuestDoc,
   type DuetPreference,
+  type GigClosedPromo,
   type GigPublicDoc,
   type OpenDuetCall,
   type RequestStatus,
@@ -214,6 +215,13 @@ interface GigRow {
   catalog_updated_at: string;
   last_call_ends_at?: number;
   last_call_message?: string;
+  promo_enabled?: number;
+  promo_next_when?: string;
+  promo_message?: string;
+  promo_facebook_url?: string;
+  promo_instagram_url?: string;
+  promo_tiktok_url?: string;
+  promo_booking_url?: string;
   updated_at: number;
 }
 
@@ -414,11 +422,29 @@ async function ensureGigRow(db: D1Database, gigId: string): Promise<GigRow> {
   );
 }
 
+function sanitizeExternalLink(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 260);
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|mailto:|tel:)/i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return `https://${trimmed}`;
+  return '';
+}
+
 function toPublicGig(row: GigRow): GigPublicDoc {
   const now = Date.now();
   const relayFresh = row.relay_online === 1 && now - row.relay_last_seen <= RELAY_TTL_MS;
   const lastCallEndsAt = Number(row.last_call_ends_at ?? 0) || null;
   const lastCallExpired = Boolean(lastCallEndsAt && now >= lastCallEndsAt);
+  const promo: GigClosedPromo = {
+    enabled: Number(row.promo_enabled ?? 0) === 1,
+    nextWhen: row.promo_next_when || '',
+    message: row.promo_message || '',
+    facebookUrl: row.promo_facebook_url || '',
+    instagramUrl: row.promo_instagram_url || '',
+    tiktokUrl: row.promo_tiktok_url || '',
+    bookingUrl: row.promo_booking_url || '',
+  };
   return {
     djUid: 'dj',
     djName: row.dj_name,
@@ -429,6 +455,7 @@ function toPublicGig(row: GigRow): GigPublicDoc {
     catalogUpdatedAt: row.catalog_updated_at,
     lastCallEndsAt: lastCallExpired ? null : lastCallEndsAt,
     lastCallMessage: lastCallExpired ? '' : row.last_call_message || '',
+    promo,
     updatedAt: row.updated_at,
   };
 }
@@ -892,6 +919,7 @@ export default {
             relayOnline?: boolean;
             lastCallMinutes?: number | null;
             lastCallMessage?: string;
+            promo?: Partial<GigClosedPromo>;
           }>(request);
 
           const now = Date.now();
@@ -943,11 +971,44 @@ export default {
             }
           }
 
+          const promoEnabled =
+            typeof body.promo?.enabled === 'boolean'
+              ? body.promo.enabled
+                ? 1
+                : 0
+              : Number(current.promo_enabled ?? 0);
+          const promoNextWhen =
+            typeof body.promo?.nextWhen === 'string'
+              ? body.promo.nextWhen.trim().slice(0, 120)
+              : current.promo_next_when ?? '';
+          const promoMessage =
+            typeof body.promo?.message === 'string'
+              ? body.promo.message.trim().slice(0, 260)
+              : current.promo_message ?? '';
+          const promoFacebookUrl =
+            body.promo?.facebookUrl !== undefined
+              ? sanitizeExternalLink(body.promo.facebookUrl)
+              : current.promo_facebook_url ?? '';
+          const promoInstagramUrl =
+            body.promo?.instagramUrl !== undefined
+              ? sanitizeExternalLink(body.promo.instagramUrl)
+              : current.promo_instagram_url ?? '';
+          const promoTiktokUrl =
+            body.promo?.tiktokUrl !== undefined
+              ? sanitizeExternalLink(body.promo.tiktokUrl)
+              : current.promo_tiktok_url ?? '';
+          const promoBookingUrl =
+            body.promo?.bookingUrl !== undefined
+              ? sanitizeExternalLink(body.promo.bookingUrl)
+              : current.promo_booking_url ?? '';
+
           await env.DB.prepare(
             `UPDATE gigs
              SET dj_name = ?, venue_name = ?, accepting_requests = ?, pin_required = ?,
                  pin = ?, relay_online = ?, relay_last_seen = ?, last_call_ends_at = ?,
-                 last_call_message = ?, updated_at = ?
+                 last_call_message = ?, promo_enabled = ?, promo_next_when = ?,
+                 promo_message = ?, promo_facebook_url = ?, promo_instagram_url = ?,
+                 promo_tiktok_url = ?, promo_booking_url = ?, updated_at = ?
              WHERE gig_id = ?`
           )
             .bind(
@@ -960,6 +1021,13 @@ export default {
               relayOnline === 1 ? now : current.relay_last_seen,
               lastCallEndsAt,
               lastCallMessage,
+              promoEnabled,
+              promoNextWhen,
+              promoMessage,
+              promoFacebookUrl,
+              promoInstagramUrl,
+              promoTiktokUrl,
+              promoBookingUrl,
               now,
               gigId
             )
@@ -968,9 +1036,9 @@ export default {
           let pushResult: PushDispatchSummary | null = null;
           if (lastCallBroadcastMins > 0) {
             pushResult = await broadcastRoomWebPush(env, gigId, {
-              title: `⏰ LAST ORDERS AT ${djName.toUpperCase()}!`,
-              body: `Only ${lastCallBroadcastMins} minutes left to get your karaoke requests in — tap to pick your final song!`,
-              tag: `curzaoke-last-call-${now}`,
+              title: `${djName} — Last ${lastCallBroadcastMins} mins for requests`,
+              body: `Karaoke requests close in ${lastCallBroadcastMins} minutes. Tap to pick your final song.`,
+              tag: 'curzaoke-last-call',
               url: './',
               mode: 'last_call',
             });
@@ -1363,10 +1431,11 @@ export default {
         ).trim();
         if (!guestUid) return jsonResponse({ error: 'Missing guestUid' }, 400);
         const pushResult = await notifyGuestWebPush(env, gigId, guestUid, {
-          title: '🎤 Curzaoke Alerts Connected!',
-          body: "We'll buzz your lock screen right here when it's your turn to sing!",
-          tag: 'curzaoke-test',
+          title: 'Curzaoke — Stage alerts active',
+          body: 'You will get a buzz right here when it is your turn to sing.',
+          tag: 'curzaoke-stage-alert',
           url: './?tab=mine',
+          mode: 'test',
         });
         return jsonResponse({ ok: pushResult.sent > 0, pushResult });
       }
@@ -1923,11 +1992,11 @@ export default {
               env,
               gigId,
               {
-                title: `🤝 Duet Partner Wanted at ${gig.dj_name}!`,
+                title: `${gig.dj_name} — Duet partner wanted`,
                 body: `${effectiveSingerName} is looking for a ${prefLabel} to sing "${songTitle}"${
-                  artist ? ` (${artist})` : ''
-                } — tap to jump in!`,
-                tag: `curzaoke-duet-${id}`,
+                  artist ? ` by ${artist}` : ''
+                }. Tap to join in.`,
+                tag: 'curzaoke-duet-call',
                 url: './',
                 mode: 'duet',
                 requestId: id,
@@ -2049,9 +2118,9 @@ export default {
 
         // Notify the original requester that they've got a duet partner!
         await notifyGuestWebPush(env, gigId, existing.guest_uid, {
-          title: `🎉 Duet Partner Found!`,
-          body: `${partnerName} just teamed up with you to sing "${existing.song_title}"!`,
-          tag: `curzaoke-duet-matched-${requestId}`,
+          title: 'Curzaoke — Duet partner found',
+          body: `${partnerName} teamed up with you to sing "${existing.song_title}".`,
+          tag: 'curzaoke-stage-alert',
           url: './?tab=mine',
           mode: 'duet_matched',
           requestId,
@@ -2207,14 +2276,14 @@ export default {
             .first<RequestRow>();
 
           // Fire real background Web Push ONLY on explicit DJ Stage Call / Up Next / Missed Stage!
-          // Plain "Approve" into the queue NEVER falsely claims "You're Up!"
+          // Clean sentence-case phrasing + steady tag prevents Android Chrome's anti-spam heuristic.
           let pushResult: PushDispatchSummary | null = null;
           if (updated) {
             if (status === 'playing' && (existing.status !== 'playing' || djNote !== existing.dj_note)) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: `🎤 IT'S YOUR TURN, ${updated.singer_name.toUpperCase()}!`,
-                body: `${updated.song_title}${updated.artist ? ' — ' + updated.artist : ''} • Tap "On My Way!" so the DJ knows you're coming!`,
-                tag: `stage-now-${updated.id}-${Date.now()}`,
+                title: `Curzaoke — Your turn on stage, ${updated.singer_name}`,
+                body: `"${updated.song_title}"${updated.artist ? ' by ' + updated.artist : ''} is ready at the mic. Tap On My Way to let the DJ know.`,
+                tag: 'curzaoke-stage-alert',
                 url: './?tab=mine',
                 mode: 'now',
                 requestId: updated.id,
@@ -2227,9 +2296,9 @@ export default {
               djNote !== existing.dj_note
             ) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: `⚡ GET READY, ${updated.singer_name.toUpperCase()} — YOU'RE UP NEXT!`,
-                body: `"${updated.song_title}" is coming up right next — tap "On My Way!" to let the DJ know!`,
-                tag: `stage-next-${updated.id}-${Date.now()}`,
+                title: `Curzaoke — You're up next, ${updated.singer_name}`,
+                body: `"${updated.song_title}" is coming up right after this song. Tap On My Way when you are ready.`,
+                tag: 'curzaoke-stage-alert',
                 url: './?tab=mine',
                 mode: 'next',
                 requestId: updated.id,
@@ -2242,9 +2311,9 @@ export default {
               !existing.dj_note.startsWith('MISSED_STAGE::')
             ) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: `⏰ Missed Your Turn on Stage!`,
-                body: `Still want to sing "${updated.song_title}"? Tap here to re-request it!`,
-                tag: `stage-missed-${updated.id}`,
+                title: 'Curzaoke — Missed your turn on stage',
+                body: `Still want to sing "${updated.song_title}"? Open Curzaoke to re-request it.`,
+                tag: 'curzaoke-stage-alert',
                 url: './?tab=mine',
                 mode: 'missed',
                 requestId: updated.id,

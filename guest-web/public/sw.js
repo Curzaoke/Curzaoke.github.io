@@ -34,8 +34,8 @@ self.addEventListener('push', (event) => {
   const actions =
     (data.mode === 'now' || data.mode === 'next') && data.requestId
       ? [
-          { action: 'on_my_way', title: '🎤 On My Way!' },
-          { action: 'need_minute', title: '⏰ Need 1 Min!' },
+          { action: 'on_my_way', title: 'On My Way' },
+          { action: 'need_minute', title: 'Need 1 Min' },
         ]
       : [{ action: 'open_queue', title: 'Open Curzaoke' }];
 
@@ -44,11 +44,12 @@ self.addEventListener('push', (event) => {
       body: data.body,
       icon: './icon-maskable-512.png',
       badge: './icon-192.png',
-      tag: data.tag || 'curzaoke-stage-call',
+      tag: data.tag || 'curzaoke-stage-alert',
       renotify: true,
-      requireInteraction: true,
+      requireInteraction: data.mode === 'now',
       silent: false,
-      vibrate: [300, 100, 300, 100, 500],
+      /* Signature Curzaoke "da-da-DAAA!" stage pulse */
+      vibrate: [120, 60, 120, 60, 320],
       actions,
       data,
     })
@@ -75,12 +76,12 @@ self.addEventListener('notificationclick', (event) => {
 
     const ackTitle =
       reply === 'need_minute'
-        ? '⏰ Told the DJ — 1 Minute!'
-        : '🚶 DJ Notified — Head to the Mic!';
+        ? 'Curzaoke — Told the DJ (1 min)'
+        : 'Curzaoke — DJ notified';
     const ackBody =
       reply === 'need_minute'
-        ? 'Grab your drink and head towards the stage — your 1-minute countdown is live!'
-        : 'Your 60-second stage timer has started — see you on stage!';
+        ? 'Grab your drink and head towards the stage — your 1-minute timer is running.'
+        : 'Your 60-second stage timer has started. See you at the mic.';
 
     event.waitUntil(
       fetch(endpoint, {

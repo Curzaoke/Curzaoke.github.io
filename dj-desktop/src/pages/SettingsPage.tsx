@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Save,
   FolderOpen,
@@ -11,14 +11,15 @@ import {
   FileAudio2,
   Plus,
   RotateCcw,
-  ChevronDown,
-  ChevronUp,
   RefreshCw,
+  Megaphone,
 } from 'lucide-react';
+import type { GigClosedPromo, GigPublicDoc } from '@karaoke-desk/shared';
 import type { AppUpdateInfo, DjSettings, YtDlpStatus } from '../types';
 
 interface SettingsPageProps {
   settings: DjSettings;
+  gig: GigPublicDoc | null;
   cloudConnected: boolean;
   cloudError: string;
   ytdlpStatus: YtDlpStatus | null;
@@ -33,6 +34,7 @@ interface SettingsPageProps {
   onInstallYtDlp: () => Promise<void>;
   onLaunchSimulator: () => Promise<void>;
   onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
+  onSavePromo: (promo: Partial<GigClosedPromo>) => Promise<void>;
   onSaveDjAdminKey: (key: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -52,6 +54,7 @@ const FILENAME_PILLS = [
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
+  gig,
   cloudConnected,
   cloudError,
   ytdlpStatus,
@@ -66,13 +69,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onInstallYtDlp,
   onLaunchSimulator,
   onSaveSettings,
+  onSavePromo,
   onSaveDjAdminKey,
   onNotify,
 }) => {
   const [djName, setDjName] = useState(settings.djName);
-  const [gigId, setGigId] = useState(settings.gigId);
-  const [cloudAppUrl, setCloudAppUrl] = useState(settings.cloudAppUrl);
-  const [guestPublicUrl, setGuestPublicUrl] = useState(settings.guestPublicUrl);
   const [djKeyInput, setDjKeyInput] = useState('');
   const [watchedRequestsDir, setWatchedRequestsDir] = useState(settings.watchedRequestsDir);
   const [downloadFilenamePattern, setDownloadFilenamePattern] = useState(
@@ -86,7 +87,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vdjDocsDir, setVdjDocsDir] = useState(settings.vdjDocsDir);
   const [vdjNetworkUrl, setVdjNetworkUrl] = useState(settings.vdjNetworkUrl || 'http://127.0.0.1:80');
   const [vdjTestStatus, setVdjTestStatus] = useState('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  // Closed / Next Show Promo Card state (synced directly to live Curzaoke app!)
+  const [promoEnabled, setPromoEnabled] = useState(Boolean(gig?.promo?.enabled));
+  const [promoNextWhen, setPromoNextWhen] = useState(gig?.promo?.nextWhen ?? '');
+  const [promoMessage, setPromoMessage] = useState(gig?.promo?.message ?? '');
+  const [promoFacebookUrl, setPromoFacebookUrl] = useState(gig?.promo?.facebookUrl ?? '');
+  const [promoInstagramUrl, setPromoInstagramUrl] = useState(gig?.promo?.instagramUrl ?? '');
+  const [promoTiktokUrl, setPromoTiktokUrl] = useState(gig?.promo?.tiktokUrl ?? '');
+  const [promoBookingUrl, setPromoBookingUrl] = useState(gig?.promo?.bookingUrl ?? '');
+
+  useEffect(() => {
+    if (!gig?.promo) return;
+    setPromoEnabled(Boolean(gig.promo.enabled));
+    setPromoNextWhen(gig.promo.nextWhen ?? '');
+    setPromoMessage(gig.promo.message ?? '');
+    setPromoFacebookUrl(gig.promo.facebookUrl ?? '');
+    setPromoInstagramUrl(gig.promo.instagramUrl ?? '');
+    setPromoTiktokUrl(gig.promo.tiktokUrl ?? '');
+    setPromoBookingUrl(gig.promo.bookingUrl ?? '');
+  }, [
+    gig?.promo?.enabled,
+    gig?.promo?.nextWhen,
+    gig?.promo?.message,
+    gig?.promo?.facebookUrl,
+    gig?.promo?.instagramUrl,
+    gig?.promo?.tiktokUrl,
+    gig?.promo?.bookingUrl,
+  ]);
 
   const filenamePreview = (downloadFilenamePattern || '{artist} - {title} [Karaoke]')
     .replace(/\{artist\}/gi, 'Queen')
@@ -106,9 +134,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     e.preventDefault();
     await onSaveSettings({
       djName: djName.trim() || 'Curzaoke',
-      gigId: gigId.trim() || 'main',
-      cloudAppUrl: cloudAppUrl.trim().replace(/\/+$/, ''),
-      guestPublicUrl: guestPublicUrl.trim().replace(/\/+$/, ''),
       watchedRequestsDir: watchedRequestsDir.trim(),
       downloadFilenamePattern:
         downloadFilenamePattern.trim() || '{artist} - {title} [Karaoke]',
@@ -123,7 +148,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       await onSaveDjAdminKey(djKeyInput.trim());
       setDjKeyInput('');
     }
-    onNotify('Settings saved.');
+    if (cloudConnected) {
+      await onSavePromo({
+        enabled: promoEnabled,
+        nextWhen: promoNextWhen.trim(),
+        message: promoMessage.trim(),
+        facebookUrl: promoFacebookUrl.trim(),
+        instagramUrl: promoInstagramUrl.trim(),
+        tiktokUrl: promoTiktokUrl.trim(),
+        bookingUrl: promoBookingUrl.trim(),
+      });
+    }
+    onNotify('Curzaoke settings & Next Show Promo saved!');
   };
 
   const handlePickWatchedDir = async () => {
@@ -459,44 +495,89 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs"
-              style={{ alignSelf: 'flex-start', marginTop: 4 }}
-              onClick={() => setShowAdvanced((v) => !v)}
-            >
-              {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              {showAdvanced ? 'Hide Advanced Connection' : 'Advanced Connection (Pre-Configured)'}
-            </button>
+            <div className="panel stack-md" style={{ marginTop: 8 }}>
+              <div className="label-inline">
+                <Megaphone size={17} className="text-accent" />
+                <h3 style={{ margin: 0 }}>Closed / Next Show Promo Card</h3>
+              </div>
+              <p className="muted-xs" style={{ margin: 0 }}>
+                When requests are paused or closed for the night, show guests when the next
+                Curzaoke show is and link straight to your socials &amp; bookings.
+              </p>
 
-            {showAdvanced ? (
-              <div className="stack-md" style={{ paddingTop: 4 }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={promoEnabled}
+                  onChange={(e) => setPromoEnabled(e.target.checked)}
+                />
+                <span>
+                  <strong>Enable Next Show Promo Banner</strong> when requests are closed
+                </span>
+              </label>
+
+              <label className="field">
+                <span>Next Show Date, Time &amp; Venue</span>
+                <input
+                  type="text"
+                  value={promoNextWhen}
+                  onChange={(e) => setPromoNextWhen(e.target.value)}
+                  placeholder="e.g. Next Friday at 8:00 PM — The Red Lion"
+                />
+              </label>
+
+              <label className="field">
+                <span>Promo Message</span>
+                <input
+                  type="text"
+                  value={promoMessage}
+                  onChange={(e) => setPromoMessage(e.target.value)}
+                  placeholder="Thanks for singing tonight! Follow Curzaoke for upcoming gigs & bookings."
+                />
+              </label>
+
+              <div className="two-col" style={{ gap: 10 }}>
                 <label className="field">
-                  <span>Guest Web App URL</span>
-                  <input
-                    type="url"
-                    value={guestPublicUrl}
-                    onChange={(e) => setGuestPublicUrl(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  <span>Backend API URL</span>
-                  <input
-                    type="url"
-                    value={cloudAppUrl}
-                    onChange={(e) => setCloudAppUrl(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  <span>Gig Room ID</span>
+                  <span>Facebook Link</span>
                   <input
                     type="text"
-                    value={gigId}
-                    onChange={(e) => setGigId(e.target.value)}
+                    value={promoFacebookUrl}
+                    onChange={(e) => setPromoFacebookUrl(e.target.value)}
+                    placeholder="facebook.com/curzaoke"
+                  />
+                </label>
+                <label className="field">
+                  <span>Instagram Link</span>
+                  <input
+                    type="text"
+                    value={promoInstagramUrl}
+                    onChange={(e) => setPromoInstagramUrl(e.target.value)}
+                    placeholder="instagram.com/curzaoke"
                   />
                 </label>
               </div>
-            ) : null}
+
+              <div className="two-col" style={{ gap: 10 }}>
+                <label className="field">
+                  <span>TikTok Link (Optional)</span>
+                  <input
+                    type="text"
+                    value={promoTiktokUrl}
+                    onChange={(e) => setPromoTiktokUrl(e.target.value)}
+                    placeholder="tiktok.com/@curzaoke"
+                  />
+                </label>
+                <label className="field">
+                  <span>Booking / Website Link (Optional)</span>
+                  <input
+                    type="text"
+                    value={promoBookingUrl}
+                    onChange={(e) => setPromoBookingUrl(e.target.value)}
+                    placeholder="curzaoke.co.uk or mailto:..."
+                  />
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 

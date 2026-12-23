@@ -2,6 +2,7 @@ import { net } from 'electron';
 import type {
   BlockedGuestDoc,
   CompactCatalogFile,
+  GigClosedPromo,
   GigPublicDoc,
   SongRequestDoc,
   YouTubeSearchResult,
@@ -94,6 +95,7 @@ export async function updateCloudGig(updates: {
   relayOnline?: boolean;
   lastCallMinutes?: number | null;
   lastCallMessage?: string;
+  promo?: Partial<GigClosedPromo>;
 }): Promise<{ gig: GigPublicDoc; pin: string; pushResult?: PushDispatchResult | null }> {
   return cloudRequest('/api/gig', {
     method: 'PUT',

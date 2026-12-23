@@ -16,6 +16,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   encodeCatalog,
+  type GigClosedPromo,
   type LocalTrack,
   type SongRequestDoc,
   type YouTubeSearchResult,
@@ -1114,6 +1115,7 @@ function registerIpcHandlers(): void {
         relayOnline?: boolean;
         lastCallMinutes?: number | null;
         lastCallMessage?: string;
+        promo?: Partial<GigClosedPromo>;
       }
     ) => updateCloudGig(updates)
   );

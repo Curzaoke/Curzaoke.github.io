@@ -25,6 +25,7 @@ import {
   makeTrackId,
   normalizeForSearch,
   type BlockedGuestDoc,
+  type GigClosedPromo,
   type GigPublicDoc,
   type LocalTrack,
   type SongRequestDoc,
@@ -782,6 +783,7 @@ export const App: React.FC = () => {
     relayOnline?: boolean;
     lastCallMinutes?: number | null;
     lastCallMessage?: string;
+    promo?: Partial<GigClosedPromo>;
   }) => {
     if (!settings) return;
     if (updates.venueName !== undefined) {
@@ -1326,6 +1328,7 @@ export const App: React.FC = () => {
           {nav === 'settings' ? (
             <SettingsPage
               settings={settings}
+              gig={gig}
               cloudConnected={cloudConnected}
               cloudError={cloudError}
               ytdlpStatus={ytdlpStatus}
@@ -1340,6 +1343,7 @@ export const App: React.FC = () => {
               onInstallYtDlp={handleInstallYtDlp}
               onLaunchSimulator={handleLaunchVdjSimulator}
               onSaveSettings={handleSaveSettings}
+              onSavePromo={(promo) => handleUpdateGigControls({ promo })}
               onSaveDjAdminKey={handleSaveDjAdminKey}
               onNotify={notify}
             />

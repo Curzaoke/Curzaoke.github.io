@@ -82,27 +82,55 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+/**
+ * Signature Curzaoke "Spotlight Showtime" Fanfare (~0.75s):
+ * A punchy, bright, unmistakably musical double-sparkle + soaring major-9th stage chord
+ * designed to sound completely distinct from WhatsApp/text/email pings in a noisy pub!
+ */
 function playStageCallChime(): void {
   try {
     const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, i) => {
+    const now = ctx.currentTime;
+
+    // Subtle master limiter feel via gentle gain envelope
+    const playTone = (
+      freq: number,
+      startOffset: number,
+      dur: number,
+      type: OscillatorType,
+      peak: number
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.value = freq;
-      const start = ctx.currentTime + i * 0.11;
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.24, start + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0008, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(peak, now + startOffset + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + startOffset + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.36);
-    });
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.02);
+    };
+
+    // Quick exciting "da-da-DAAA!" ascending pub spotlight sting (E5 -> G5 -> C6 + shimmering E6/G6)
+    playTone(659.25, 0.0, 0.14, 'triangle', 0.22); // E5
+    playTone(1318.5, 0.0, 0.11, 'sine', 0.08);     // E6 sparkle
+
+    playTone(783.99, 0.11, 0.14, 'triangle', 0.24); // G5
+    playTone(1567.98, 0.11, 0.11, 'sine', 0.09);    // G6 sparkle
+
+    playTone(987.77, 0.22, 0.12, 'triangle', 0.18); // B5 lead-in
+
+    // Big bright showtime finale chord (C6 + E6 + G6)
+    playTone(1046.5, 0.30, 0.44, 'triangle', 0.28); // C6
+    playTone(1318.51, 0.31, 0.42, 'sine', 0.16);    // E6
+    playTone(1567.98, 0.32, 0.40, 'sine', 0.13);    // G6
+    playTone(523.25, 0.30, 0.42, 'sine', 0.14);     // Warm C5 body
   } catch {
     // ignore autoplay restriction
   }
@@ -377,12 +405,12 @@ return () => {
                 try {
                   new Notification(
                     isNow
-                      ? `🎤 IT'S YOUR TURN, ${r.singerName.toUpperCase()}!`
-                      : `⚡ GET READY, ${r.singerName} — YOU'RE UP NEXT!`,
+                      ? `Curzaoke — Your turn on stage, ${r.singerName}`
+                      : `Curzaoke — You're up next, ${r.singerName}`,
                     {
-                      body: `${r.songTitle}${r.artist ? ' — ' + r.artist : ''} • Head towards the Curzaoke stage!`,
+                      body: `"${r.songTitle}"${r.artist ? ' by ' + r.artist : ''} — head towards the Curzaoke stage.`,
                       icon: './icon-maskable-512.png',
-                      tag: callSig,
+                      tag: 'curzaoke-stage-alert',
                     }
                   );
                 } catch {
@@ -473,14 +501,12 @@ return () => {
 
         await subscribeWebPush(gigId, guestUid, sub.toJSON());
         setPushSubscribed(true);
-        const testRes = await sendTestWebPush(gigId, guestUid);
-        if (testRes.ok) {
-          showToast('✅ Lock-screen push alerts ON! Check your test notification.');
-        } else {
-          showToast(
-            `Push saved (status ${testRes.pushResult?.lastStatus ?? 'pending'}) — keep notifications allowed on this device!`
-          );
+        try {
+          navigator.vibrate?.([120, 60, 120, 60, 320]);
+        } catch {
+          // ignore
         }
+        showToast('✅ Stage alerts ON! You’ll hear this Curzaoke chime & feel a buzz when it’s your turn.');
         return;
       }
     } catch (err) {
@@ -1065,6 +1091,66 @@ return (
             ) : null
           ) : null}
 
+          {!acceptingRequests && gig?.promo?.enabled ? (
+            <div className="closed-promo-card">
+              <div className="closed-promo-kicker">✨ SEE YOU AT THE NEXT CURZAOKE!</div>
+              {gig.promo.nextWhen ? (
+                <div className="closed-promo-when">{gig.promo.nextWhen}</div>
+              ) : null}
+              <p className="closed-promo-msg">
+                {gig.promo.message ||
+                  'Requests are closed for tonight — thank you for singing with Curzaoke! Follow us below for our next show & bookings.'}
+              </p>
+              {(gig.promo.facebookUrl ||
+                gig.promo.instagramUrl ||
+                gig.promo.tiktokUrl ||
+                gig.promo.bookingUrl) ? (
+                <div className="promo-social-row">
+                  {gig.promo.facebookUrl ? (
+                    <a
+                      href={gig.promo.facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="promo-social-btn"
+                    >
+                      Facebook <ExternalLink size={12} />
+                    </a>
+                  ) : null}
+                  {gig.promo.instagramUrl ? (
+                    <a
+                      href={gig.promo.instagramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="promo-social-btn"
+                    >
+                      Instagram <ExternalLink size={12} />
+                    </a>
+                  ) : null}
+                  {gig.promo.tiktokUrl ? (
+                    <a
+                      href={gig.promo.tiktokUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="promo-social-btn"
+                    >
+                      TikTok <ExternalLink size={12} />
+                    </a>
+                  ) : null}
+                  {gig.promo.bookingUrl ? (
+                    <a
+                      href={gig.promo.bookingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="promo-social-btn promo-social-gold"
+                    >
+                      Book Curzaoke <ExternalLink size={12} />
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {activeLastCallLeftMs > 0 ? (
             <div className="last-call-banner">
               <Clock size={16} className="text-gold" />
@@ -1536,6 +1622,58 @@ return (
           />
         ) : null}
       </main>
+
+      {gig?.promo &&
+      (gig.promo.facebookUrl ||
+        gig.promo.instagramUrl ||
+        gig.promo.tiktokUrl ||
+        gig.promo.bookingUrl) ? (
+        <footer className="footer-socials">
+          <span>Follow Curzaoke:</span>
+          <div className="promo-social-row" style={{ justifyContent: 'center' }}>
+            {gig.promo.facebookUrl ? (
+              <a
+                href={gig.promo.facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="promo-social-btn"
+              >
+                Facebook
+              </a>
+            ) : null}
+            {gig.promo.instagramUrl ? (
+              <a
+                href={gig.promo.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="promo-social-btn"
+              >
+                Instagram
+              </a>
+            ) : null}
+            {gig.promo.tiktokUrl ? (
+              <a
+                href={gig.promo.tiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="promo-social-btn"
+              >
+                TikTok
+              </a>
+            ) : null}
+            {gig.promo.bookingUrl ? (
+              <a
+                href={gig.promo.bookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="promo-social-btn promo-social-gold"
+              >
+                Bookings
+              </a>
+            ) : null}
+          </div>
+        </footer>
+      ) : null}
 
       {/* Sleek Floating Ad-Free Mini Player */}
       {previewTrack ? (

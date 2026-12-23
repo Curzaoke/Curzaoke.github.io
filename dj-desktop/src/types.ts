@@ -1,5 +1,6 @@
 import type {
   BlockedGuestDoc,
+  GigClosedPromo,
   GigPublicDoc,
   LocalTrack,
   SongRequestDoc,
@@ -108,6 +109,7 @@ export interface KaraokeDesktopApi {
     relayOnline?: boolean;
     lastCallMinutes?: number | null;
     lastCallMessage?: string;
+    promo?: Partial<GigClosedPromo>;
   }) => Promise<{
     gig: GigPublicDoc;
     pin: string;

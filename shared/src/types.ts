@@ -68,6 +68,16 @@ export interface OpenDuetCall {
   createdAt: number;
 }
 
+export interface GigClosedPromo {
+  enabled: boolean;
+  nextWhen: string;
+  message: string;
+  facebookUrl: string;
+  instagramUrl: string;
+  tiktokUrl: string;
+  bookingUrl: string;
+}
+
 export interface GigPublicDoc {
   djUid: string;
   djName: string;
@@ -82,6 +92,7 @@ export interface GigPublicDoc {
   lastCallEndsAt?: number | null;
   lastCallMessage?: string;
   openDuets?: OpenDuetCall[];
+  promo?: GigClosedPromo;
 }
 
 /**
