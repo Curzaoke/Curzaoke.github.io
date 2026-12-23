@@ -12,9 +12,10 @@ import {
   Dices,
   CheckCircle2,
   Clock,
+  Sparkles,
 } from 'lucide-react';
 import type { GigPublicDoc } from '@karaoke-desk/shared';
-import type { DjSettings } from '../types';
+import type { DjSettings, VdjOverlayTheme } from '../types';
 
 interface QrPageProps {
   settings: DjSettings;
@@ -51,6 +52,11 @@ export const QrPage: React.FC<QrPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [tvOpen, setTvOpen] = useState(false);
   const [exportingVdj, setExportingVdj] = useState(false);
+  const [overlayTheme, setOverlayTheme] = useState<VdjOverlayTheme>('midnight-gold');
+  const [overlayHeadline, setOverlayHeadline] = useState('SCAN TO REQUEST');
+  const [overlayTagline, setOverlayTagline] = useState("everybody's a star");
+  const [vdjTextBanner, setVdjTextBanner] = useState('');
+  const [sendingVdjText, setSendingVdjText] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeLastCallEndsAt =
@@ -203,6 +209,10 @@ export const QrPage: React.FC<QrPageProps> = ({
         qrDataUrl,
         pin: activePin,
         pinRequired: Boolean(gig?.pinRequired),
+        theme: overlayTheme,
+        headline: overlayHeadline,
+        tagline: overlayTagline,
+        upNext: upNextLabel,
       });
       onNotify(
         'Exported Curzaoke-QR-Corner.png & Curzaoke-QR-Screen-1080p.png into Documents\\VirtualDJ\\Curzaoke Overlay!'
@@ -328,11 +338,101 @@ export const QrPage: React.FC<QrPageProps> = ({
               </div>
 
               <div className="muted-xs" style={{ marginTop: 12, textAlign: 'center', lineHeight: 1.5 }}>
-                <strong>VirtualDJ Screen Tip:</strong> Either click{' '}
-                <strong>Float QR on 2nd Screen (TV)</strong> to hover it right over VirtualDJ&apos;s
-                video output, OR export the PNG once and select{' '}
+                <strong>VirtualDJ Screen Tip:</strong> Select{' '}
                 <code>Documents\VirtualDJ\Curzaoke Overlay\Curzaoke-QR-Corner.png</code> in
-                VirtualDJ → <em>Settings → Video → Video Logo</em>!
+                VirtualDJ → <em>Settings → Video → Video Logo</em> (or <em>Video FX → Slideshow</em>
+                ).
+              </div>
+
+              <div className="control-card-col" style={{ width: '100%', marginTop: 14 }}>
+                <div className="label-inline" style={{ marginBottom: 6 }}>
+                  <Sparkles size={14} className="text-accent" />
+                  <strong>Customize VirtualDJ Video Overlay</strong>
+                </div>
+                <div className="preset-chips" style={{ marginBottom: 8 }}>
+                  {(
+                    [
+                      { id: 'midnight-gold', label: 'Midnight Gold' },
+                      { id: 'neon-sapphire', label: 'Neon Sapphire' },
+                      { id: 'ruby-stage', label: 'Ruby Stage' },
+                      { id: 'minimal-dark', label: 'Minimal Dark' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`chip-btn ${overlayTheme === t.id ? 'chip-btn-active' : ''}`}
+                      onClick={() => setOverlayTheme(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="inline-form" style={{ marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    value={overlayHeadline}
+                    onChange={(e) => setOverlayHeadline(e.target.value)}
+                    placeholder="Headline (e.g. SCAN TO REQUEST)"
+                    maxLength={40}
+                  />
+                  <input
+                    type="text"
+                    value={overlayTagline}
+                    onChange={(e) => setOverlayTagline(e.target.value)}
+                    placeholder="Tagline (e.g. everybody's a star)"
+                    maxLength={50}
+                  />
+                </div>
+                <div className="inline-form">
+                  <input
+                    type="text"
+                    value={vdjTextBanner}
+                    onChange={(e) => setVdjTextBanner(e.target.value)}
+                    placeholder="Live VDJ Text FX message (e.g. Up Next: Sarah!)"
+                    maxLength={100}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    disabled={sendingVdjText || !vdjTextBanner.trim()}
+                    onClick={async () => {
+                      setSendingVdjText(true);
+                      try {
+                        await window.karaokeApi.flashVdjVideoText(vdjTextBanner.trim());
+                        onNotify('Flashed live Text Video FX onto VirtualDJ screen!');
+                      } catch (err) {
+                        onNotify(
+                          err instanceof Error
+                            ? `VDJ Network Control not connected (${err.message})`
+                            : 'Connect Network Control in VDJ Extensions first.'
+                        );
+                      } finally {
+                        setSendingVdjText(false);
+                      }
+                    }}
+                  >
+                    Send to VDJ Screen
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    disabled={sendingVdjText}
+                    onClick={async () => {
+                      setSendingVdjText(true);
+                      try {
+                        await window.karaokeApi.flashVdjVideoText('');
+                        onNotify('Cleared VirtualDJ Text Video FX.');
+                      } catch {
+                        // ignore
+                      } finally {
+                        setSendingVdjText(false);
+                      }
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
             </>
           ) : (

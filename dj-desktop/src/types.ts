@@ -26,6 +26,8 @@ export interface DjSettings {
   hasDjAdminKey?: boolean;
 }
 
+export type VdjOverlayTheme = 'midnight-gold' | 'neon-sapphire' | 'ruby-stage' | 'minimal-dark';
+
 export interface VdjQueueTrack {
   id: string;
   singerName: string;
@@ -162,7 +164,12 @@ export interface KaraokeDesktopApi {
     qrDataUrl: string;
     pin: string;
     pinRequired: boolean;
+    theme?: VdjOverlayTheme;
+    headline?: string;
+    tagline?: string;
+    upNext?: string;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
+  flashVdjVideoText: (message: string) => Promise<{ ok: boolean; responseText: string }>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
   installVdjFolderPack: () => Promise<{
     vdjDir: string;

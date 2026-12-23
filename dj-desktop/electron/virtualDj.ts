@@ -131,9 +131,56 @@ async function renderHtmlToPng(html: string, width: number, height: number, outP
   }
 }
 
+export type VdjOverlayTheme = 'midnight-gold' | 'neon-sapphire' | 'ruby-stage' | 'minimal-dark';
+
+const OVERLAY_THEME_PALETTES: Record<
+  VdjOverlayTheme,
+  {
+    cardBg: string;
+    screenBg: string;
+    border: string;
+    accent: string;
+    accentText: string;
+    pinBg: string;
+  }
+> = {
+  'midnight-gold': {
+    cardBg: 'linear-gradient(155deg, rgba(12, 22, 52, 0.96), rgba(5, 8, 20, 0.96))',
+    screenBg: 'radial-gradient(ellipse 80% 70% at 50% 20%, #152b69 0%, #050814 75%)',
+    border: '#d4af37',
+    accent: '#f5dc86',
+    accentText: '#cbd5f5',
+    pinBg: 'linear-gradient(135deg, #f3dc85, #c69523)',
+  },
+  'neon-sapphire': {
+    cardBg: 'linear-gradient(155deg, rgba(10, 26, 68, 0.96), rgba(4, 10, 28, 0.96))',
+    screenBg: 'radial-gradient(ellipse 80% 70% at 50% 20%, #1d4ed8 0%, #030712 75%)',
+    border: '#38bdf8',
+    accent: '#7dd3fc',
+    accentText: '#e0f2fe',
+    pinBg: 'linear-gradient(135deg, #38bdf8, #2563eb)',
+  },
+  'ruby-stage': {
+    cardBg: 'linear-gradient(155deg, rgba(58, 12, 34, 0.96), rgba(14, 5, 14, 0.96))',
+    screenBg: 'radial-gradient(ellipse 80% 70% at 50% 20%, #9f1239 0%, #09040a 75%)',
+    border: '#fb7185',
+    accent: '#fda4af',
+    accentText: '#ffe4e6',
+    pinBg: 'linear-gradient(135deg, #fda4af, #e11d48)',
+  },
+  'minimal-dark': {
+    cardBg: 'rgba(9, 11, 18, 0.92)',
+    screenBg: 'linear-gradient(135deg, #090b12 0%, #111827 100%)',
+    border: 'rgba(255, 255, 255, 0.28)',
+    accent: '#ffffff',
+    accentText: '#cbd5e1',
+    pinBg: 'linear-gradient(135deg, #ffffff, #cbd5e1)',
+  },
+};
+
 /**
- * Exports two ready-to-use PNG graphics straight into Documents\VirtualDJ\Curzaoke Overlay\:
- * 1. Curzaoke-QR-Corner.png (360x440) -> Use in VirtualDJ Video Logo / Sampler overlay
+ * Exports two ready-to-use themed PNG graphics straight into Documents\VirtualDJ\Curzaoke Overlay\:
+ * 1. Curzaoke-QR-Corner.png (360x440) -> Use in VirtualDJ Video Logo / Slideshow Video FX
  * 2. Curzaoke-QR-Screen-1080p.png (1920x1080) -> Use in VirtualDJ Slideshow / Karaoke Background
  */
 export async function exportVirtualDjQrOverlays(params: {
@@ -144,6 +191,10 @@ export async function exportVirtualDjQrOverlays(params: {
   pin: string;
   pinRequired: boolean;
   logoDataUrl: string;
+  theme?: VdjOverlayTheme;
+  headline?: string;
+  tagline?: string;
+  upNext?: string;
 }): Promise<{ cornerPath: string; screenPath: string; overlayDir: string }> {
   const baseDir = params.vdjRootDir.trim() || getDefaultVirtualDjDir();
   const overlayDir = path.join(baseDir, 'Curzaoke Overlay');
@@ -152,28 +203,34 @@ export async function exportVirtualDjQrOverlays(params: {
   const cornerPath = path.join(overlayDir, 'Curzaoke-QR-Corner.png');
   const screenPath = path.join(overlayDir, 'Curzaoke-QR-Screen-1080p.png');
 
+  const pal = OVERLAY_THEME_PALETTES[params.theme ?? 'midnight-gold'] ?? OVERLAY_THEME_PALETTES['midnight-gold'];
   const safeName = escapeXmlTag(params.djName || 'Curzaoke');
   const safeUrl = escapeXmlTag(params.guestUrlDisplay.replace(/^https?:\/\//i, ''));
   const safePin = escapeXmlTag(params.pin || '');
+  const safeHeadline = escapeXmlTag((params.headline || 'SCAN TO REQUEST').trim());
+  const safeTagline = escapeXmlTag((params.tagline || "everybody's a star").trim());
+  const safeUpNext = escapeXmlTag((params.upNext || '').trim());
+
   const pinBadge =
     params.pinRequired && safePin
       ? `<div class="pin">PIN: ${safePin}</div>`
-      : `<div class="sub">everybody's a star</div>`;
+      : `<div class="sub">${safeTagline}</div>`;
 
   const cornerHtml = `<!doctype html>
 <html>
 <head><style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { width: 360px; height: 440px; background: transparent; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; }
-  .card { width: 344px; height: 424px; border-radius: 26px; background: linear-gradient(155deg, rgba(12, 22, 52, 0.96), rgba(5, 8, 20, 0.96)); border: 3px solid #d4af37; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; box-shadow: 0 14px 32px rgba(0,0,0,0.65); }
+  .card { width: 344px; height: 424px; border-radius: 26px; background: ${pal.cardBg}; border: 3px solid ${pal.border}; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; box-shadow: 0 14px 32px rgba(0,0,0,0.65); }
   .top { display: flex; align-items: center; gap: 10px; }
   .logo { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(37, 99, 235, 0.7)); }
-  .title { font-size: 22px; font-weight: 900; color: #f5dc86; letter-spacing: 0.04em; text-transform: uppercase; }
-  .scan { font-size: 13px; font-weight: 800; color: #cbd5f5; letter-spacing: 0.14em; text-transform: uppercase; margin-top: 2px; }
-  .qr-box { background: #fff; padding: 10px; border-radius: 16px; border: 3px solid #e5c158; }
-  .qr { width: 224px; height: 224px; display: block; }
-  .pin { font-size: 22px; font-weight: 900; color: #070a14; background: linear-gradient(135deg, #f3dc85, #c69523); padding: 4px 18px; border-radius: 999px; letter-spacing: 0.14em; }
-  .sub { font-size: 14px; font-style: italic; color: #e5c158; font-weight: 600; }
+  .title { font-size: 22px; font-weight: 900; color: ${pal.accent}; letter-spacing: 0.04em; text-transform: uppercase; }
+  .scan { font-size: 12px; font-weight: 800; color: ${pal.accentText}; letter-spacing: 0.14em; text-transform: uppercase; margin-top: 2px; }
+  .qr-box { background: #fff; padding: 10px; border-radius: 16px; border: 3px solid ${pal.border}; }
+  .qr { width: 218px; height: 218px; display: block; }
+  .pin { font-size: 21px; font-weight: 900; color: #070a14; background: ${pal.pinBg}; padding: 4px 18px; border-radius: 999px; letter-spacing: 0.14em; }
+  .sub { font-size: 14px; font-style: italic; color: ${pal.accent}; font-weight: 600; }
+  .upnext { font-size: 11px; font-weight: 800; color: #38bdf8; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .url { font-size: 12px; color: #94a3c4; font-weight: 600; }
 </style></head>
 <body>
@@ -182,11 +239,12 @@ export async function exportVirtualDjQrOverlays(params: {
       ${params.logoDataUrl ? `<img class="logo" src="${params.logoDataUrl}" />` : ''}
       <div>
         <div class="title">${safeName}</div>
-        <div class="scan">SCAN TO REQUEST</div>
+        <div class="scan">${safeHeadline}</div>
       </div>
     </div>
     <div class="qr-box"><img class="qr" src="${params.qrDataUrl}" /></div>
     ${pinBadge}
+    ${safeUpNext ? `<div class="upnext">Up Next: ${safeUpNext}</div>` : ''}
     <div class="url">${safeUrl}</div>
   </div>
 </body></html>`;
@@ -195,31 +253,35 @@ export async function exportVirtualDjQrOverlays(params: {
 <html>
 <head><style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { width: 1920px; height: 1080px; background: radial-gradient(ellipse 80% 70% at 50% 20%, #152b69 0%, #050814 75%); color: #f8fafc; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; gap: 110px; padding: 80px; }
+  body { width: 1920px; height: 1080px; background: ${pal.screenBg}; color: #f8fafc; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; gap: 110px; padding: 80px; }
   .left { display: flex; flex-direction: column; align-items: flex-start; max-width: 820px; }
   .logo { width: 250px; height: 250px; object-fit: contain; margin-bottom: 24px; filter: drop-shadow(0 0 42px rgba(59, 130, 246, 0.75)) drop-shadow(0 18px 36px rgba(0,0,0,0.75)); }
-  .kicker { font-size: 26px; font-weight: 800; letter-spacing: 0.24em; color: #e5c158; margin-bottom: 12px; }
+  .kicker { font-size: 26px; font-weight: 800; letter-spacing: 0.24em; color: ${pal.accent}; margin-bottom: 12px; text-transform: uppercase; }
   h1 { font-size: 98px; font-weight: 900; line-height: 1; color: #fff; margin-bottom: 14px; }
-  .tag { font-size: 42px; font-style: italic; color: #f1d67a; margin-bottom: 34px; }
-  .cta { font-size: 34px; color: #cbd5f5; line-height: 1.4; }
-  .right { display: flex; flex-direction: column; align-items: center; background: rgba(12, 20, 44, 0.88); border: 4px solid #d4af37; border-radius: 40px; padding: 44px; box-shadow: 0 36px 90px rgba(0,0,0,0.65); }
-  .qr-box { background: #fff; padding: 24px; border-radius: 28px; border: 5px solid #e5c158; margin-bottom: 28px; }
+  .tag { font-size: 42px; font-style: italic; color: ${pal.accent}; margin-bottom: 34px; }
+  .cta { font-size: 34px; color: ${pal.accentText}; line-height: 1.4; }
+  .right { display: flex; flex-direction: column; align-items: center; background: ${pal.cardBg}; border: 4px solid ${pal.border}; border-radius: 40px; padding: 44px; box-shadow: 0 36px 90px rgba(0,0,0,0.65); }
+  .qr-box { background: #fff; padding: 24px; border-radius: 28px; border: 5px solid ${pal.border}; margin-bottom: 28px; }
   .qr { width: 460px; height: 460px; display: block; }
-  .pin { font-size: 52px; font-weight: 900; color: #070a14; background: linear-gradient(135deg, #f3dc85, #c69523); padding: 12px 44px; border-radius: 999px; letter-spacing: 0.18em; margin-bottom: 18px; }
-  .sub { font-size: 34px; font-weight: 700; color: #e5c158; margin-bottom: 16px; }
+  .pin { font-size: 52px; font-weight: 900; color: #070a14; background: ${pal.pinBg}; padding: 12px 44px; border-radius: 999px; letter-spacing: 0.18em; margin-bottom: 18px; }
+  .sub { font-size: 34px; font-weight: 700; color: ${pal.accent}; margin-bottom: 16px; }
   .url { font-size: 30px; color: #94a3c4; font-weight: 700; }
 </style></head>
 <body>
   <div class="left">
     ${params.logoDataUrl ? `<img class="logo" src="${params.logoDataUrl}" />` : ''}
-    <div class="kicker">THE CURZAOKE COLLECTION</div>
+    <div class="kicker">${safeHeadline}</div>
     <h1>${safeName}</h1>
-    <div class="tag">everybody's a star</div>
-    <div class="cta">Point your phone camera at the QR code to search our songbook, preview tracks, and send your karaoke request straight to the booth!</div>
+    <div class="tag">${safeTagline}</div>
+    <div class="cta">${
+      safeUpNext
+        ? `Up Next on Stage: ${safeUpNext}`
+        : 'Point your phone camera at the QR code to browse the songbook, preview tracks, and send your request straight to the booth!'
+    }</div>
   </div>
   <div class="right">
     <div class="qr-box"><img class="qr" src="${params.qrDataUrl}" /></div>
-    ${params.pinRequired && safePin ? `<div class="pin">PIN: ${safePin}</div>` : `<div class="sub">SCAN TO REQUEST</div>`}
+    ${params.pinRequired && safePin ? `<div class="pin">PIN: ${safePin}</div>` : `<div class="sub">${safeHeadline}</div>`}
     <div class="url">${safeUrl}</div>
   </div>
 </body></html>`;

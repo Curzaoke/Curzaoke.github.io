@@ -231,7 +231,6 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
                 : (STATUS_META[req.status] ?? STATUS_META.pending);
         const cleanDjNote =
           req.djNote?.replace(/^(MISSED_STAGE|UP_NEXT|ON_MY_WAY|NEED_MIN|STAGE_CALL)::(?:\d+::)?/, '') ?? '';
-        const pos = req.queuePosition;
         return (
           <div
             key={req.id}
@@ -243,9 +242,9 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
                   {meta.icon}
                   {meta.label}
                 </span>
-                {req.status === 'approved' && typeof pos === 'number' && pos >= 1 ? (
-                  <span className={`queue-pos-chip ${isExplicitUpNext ? 'up-next' : ''}`}>
-                    {isExplicitUpNext ? '⚡ UP NEXT — HEAD NEAR STAGE!' : `In Queue (#${pos})`}
+                {req.status === 'approved' && isExplicitUpNext ? (
+                  <span className="queue-pos-chip up-next">
+                    ⚡ UP NEXT — HEAD NEAR STAGE!
                   </span>
                 ) : null}
               </div>

@@ -60,6 +60,7 @@ import {
   installVirtualDjFolderPack,
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
+  type VdjOverlayTheme,
   type VdjQueueTrack,
 } from './virtualDj';
 import { checkYtDlpStatus, installManagedYtDlp } from './ytdlpManager';
@@ -1256,7 +1257,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('vdj:getDefaultDir', () => getDefaultVirtualDjDir());
 
-  // Export live QR Overlay PNGs straight into Documents\VirtualDJ\Curzaoke Overlay\
+  // Export live themed QR Overlay PNGs straight into Documents\VirtualDJ\Curzaoke Overlay\
   ipcMain.handle(
     'vdj:exportQrOverlays',
     async (
@@ -1267,6 +1268,10 @@ function registerIpcHandlers(): void {
         qrDataUrl: string;
         pin: string;
         pinRequired: boolean;
+        theme?: VdjOverlayTheme;
+        headline?: string;
+        tagline?: string;
+        upNext?: string;
       }
     ) => {
       const settings = loadSettings();
@@ -1286,6 +1291,19 @@ function registerIpcHandlers(): void {
       return res;
     }
   );
+
+  // Trigger VirtualDJ's built-in "text" Video FX via Network Control!
+  ipcMain.handle('vdj:flashVideoText', async (_e, message: string) => {
+    const settings = loadSettings();
+    const clean = message.replace(/'/g, '').replace(/\r?\n/g, ' ').trim().slice(0, 120);
+    if (!clean) {
+      return executeVirtualDjScript(settings.vdjNetworkUrl, `video_fx 'text' off`);
+    }
+    return executeVirtualDjScript(
+      settings.vdjNetworkUrl,
+      `video_fx 'text' text '${clean}' & video_fx 'text' on`
+    );
+  });
 
   // Built-in VirtualDJ Test Simulator (lets you test VDJ without owning/installing VirtualDJ!)
   ipcMain.handle('vdj:startSimulator', async () => {

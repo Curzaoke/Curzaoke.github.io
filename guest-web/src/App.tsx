@@ -211,7 +211,6 @@ export const App: React.FC = () => {
     djNote?: string;
   } | null>(null);
   const [sendingOnMyWayId, setSendingOnMyWayId] = useState<string | null>(null);
-  const [bubbleExpanded, setBubbleExpanded] = useState(false);
   const alertedSignatures = useRef<Set<string>>(new Set());
   const firstRequestFetchDone = useRef(false);
 
@@ -391,7 +390,6 @@ return () => {
             alertedSignatures.current.add(callSig);
             if (firstRequestFetchDone.current || isNow || isExplicitUpNext) {
               playStageCallChime();
-              setBubbleExpanded(true);
               try {
                 navigator.vibrate?.([300, 100, 300, 100, 500]);
               } catch {
@@ -885,7 +883,6 @@ return () => window.clearInterval(timer);
         setMyRequests((prev) => prev.map((r) => (r.id === requestId ? updated : r)));
       }
       setStageCallModal(null);
-      setBubbleExpanded(false);
       if (reply === 'need_minute') {
         showToast('⏰ Told the DJ you need 1 minute — grab your drink & head over!');
       } else if (reply === 'skip') {
@@ -906,14 +903,6 @@ return () => window.clearInterval(timer);
           (r.status === 'approved' && Boolean(r.djNote?.startsWith('UP_NEXT::')))
       ) ?? null,
     [myRequests]
-  );
-
-  const bubbleRequest = useMemo(
-    () =>
-      activeStageCallReq ??
-      myRequests.find((r) => r.status === 'approved' || r.status === 'pending') ??
-      null,
-    [activeStageCallReq, myRequests]
   );
 
   const handleReRequest = async (req: SongRequestDoc) => {
@@ -1802,116 +1791,6 @@ return (
           <div className="audio-progress-track">
             <div className="audio-progress-fill" style={{ width: `${previewProgress}%` }} />
           </div>
-        </div>
-      ) : null}
-
-      {/* Messenger-Style Floating Stage Chat Head Bubble + Instant Quick Replies */}
-      {bubbleRequest && !stageCallModal ? (
-        <div className={`messenger-dock ${previewTrack ? 'above-mini-player' : ''}`}>
-          {bubbleExpanded ? (
-            <div className="messenger-popover">
-              <div className="messenger-popover-head">
-                <div className="label-inline">
-                  <img src="./curzaoke-pick.png" alt="" className="messenger-mini-avatar" />
-                  <div>
-                    <strong>Curzaoke Booth</strong>
-                    <span className="messenger-sub">
-                      {activeStageCallReq
-                        ? activeStageCallReq.status === 'playing'
-                          ? '🎤 You’re ON STAGE NOW!'
-                          : '⚡ You’re UP NEXT!'
-                        : bubbleRequest.status === 'approved'
-                          ? `In Queue${
-                              typeof bubbleRequest.queuePosition === 'number'
-                                ? ` (#${bubbleRequest.queuePosition})`
-                                : ''
-                            }`
-                          : 'Waiting for DJ review'}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setBubbleExpanded(false)}
-                  aria-label="Minimize bubble"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-
-              <div className="messenger-chat-bubble">
-                {activeStageCallReq
-                  ? activeStageCallReq.djNote?.startsWith('ON_MY_WAY::')
-                    ? `Awesome! The DJ knows you’re heading to the mic for “${activeStageCallReq.songTitle}”.`
-                    : activeStageCallReq.djNote?.startsWith('NEED_MIN::')
-                      ? `No rush — the DJ knows you need 1 min for “${activeStageCallReq.songTitle}”. Tap below when you’re walking up!`
-                      : `🎤 Time to shine! “${activeStageCallReq.songTitle}” is ready on the Curzaoke stage — tap a quick reply below!`
-                  : `Your track “${bubbleRequest.songTitle}” is ${
-                      bubbleRequest.status === 'approved'
-                        ? 'approved in the live queue!'
-                        : 'waiting in the DJ inbox.'
-                    }`}
-              </div>
-
-              {activeStageCallReq && activeStageCallReq.id ? (
-                <div className="messenger-quick-replies">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    disabled={sendingOnMyWayId === activeStageCallReq.id}
-                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'on_my_way')}
-                  >
-                    🎤 On My Way!
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    disabled={sendingOnMyWayId === activeStageCallReq.id}
-                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'need_minute')}
-                  >
-                    ⏰ Need 1 Min
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    disabled={sendingOnMyWayId === activeStageCallReq.id}
-                    onClick={() => handleStageQuickReply(activeStageCallReq.id!, 'skip')}
-                  >
-                    Skip Me
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs btn-full"
-                  onClick={() => {
-                    setBubbleExpanded(false);
-                    setTab('mine');
-                  }}
-                >
-                  View My Queue &amp; Alerts
-                </button>
-              )}
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            className={`messenger-head-btn ${activeStageCallReq ? 'urgent' : ''}`}
-            onClick={() => setBubbleExpanded((v) => !v)}
-            aria-label="Open Curzaoke stage bubble"
-            title="Curzaoke Stage Status & Quick Reply"
-          >
-            <img src="./curzaoke-pick.png" alt="" className="messenger-head-img" />
-            <span className={`messenger-head-badge ${activeStageCallReq ? 'urgent' : ''}`}>
-              {activeStageCallReq
-                ? '!'
-                : typeof bubbleRequest.queuePosition === 'number' && bubbleRequest.queuePosition > 0
-                  ? `#${bubbleRequest.queuePosition}`
-                  : '♪'}
-            </span>
-          </button>
         </div>
       ) : null}
 
