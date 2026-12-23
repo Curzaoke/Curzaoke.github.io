@@ -1555,7 +1555,7 @@ function registerIpcHandlers(): void {
   body { width: 276px; height: 356px; background: transparent; font-family: 'Segoe UI', sans-serif; -webkit-app-region: drag; user-select: none; overflow: hidden; }
   .card { width: 268px; height: 348px; margin: 4px; border-radius: 20px; background: linear-gradient(155deg, rgba(10, 18, 42, 0.94), rgba(5, 8, 20, 0.96)); border: 2.5px solid #d4af37; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; box-shadow: 0 12px 30px rgba(0,0,0,0.7); }
   .head { display: flex; align-items: center; gap: 8px; }
-  .logo { width: 32px; height: 32px; border-radius: 8px; border: 1.5px solid #e5c158; object-fit: cover; }
+  .logo { width: 34px; height: 34px; object-fit: contain; filter: drop-shadow(0 3px 8px rgba(37, 99, 235, 0.65)); }
   .name { font-size: 16px; font-weight: 900; color: #f5dc86; letter-spacing: 0.04em; text-transform: uppercase; }
   .scan { font-size: 10px; font-weight: 800; color: #cbd5f5; letter-spacing: 0.14em; }
   .qr-box { background: #fff; padding: 7px; border-radius: 12px; border: 2.5px solid #e5c158; }

@@ -33,6 +33,7 @@ import { buildSearchIndex, searchTracks } from './lib/search';
 import {
   filterTracksByVocal,
   matchTracksForCategory,
+  ROULETTE_CROWD_FALLBACKS,
   SONG_CATEGORIES,
   type RouletteVocalFilter,
 } from './lib/categories';
@@ -151,7 +152,7 @@ export const App: React.FC = () => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(50);
   const [rouletteVocal, setRouletteVocal] = useState<RouletteVocalFilter>('any');
-  const [rouletteTrack, setRouletteTrack] = useState<PublicTrack | null>(null);
+  const [rouletteTrack, setRouletteTrack] = useState<(PublicTrack & { isSuggestion?: boolean }) | null>(null);
   const [spinningRoulette, setSpinningRoulette] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [claimingDuetId, setClaimingDuetId] = useState<string | null>(null);
@@ -693,10 +694,36 @@ return () => window.clearInterval(timer);
     return counts;
   }, [tracks]);
 
+  const vocalCounts = useMemo(() => {
+    const basePool = categoryTracks.length > 0 ? categoryTracks : tracks;
+    return {
+      male: filterTracksByVocal(basePool, 'male').tracks.length,
+      female: filterTracksByVocal(basePool, 'female').tracks.length,
+      duet: filterTracksByVocal(basePool, 'duet').tracks.length,
+    };
+  }, [categoryTracks, tracks]);
+
   const handleSpinRoulette = (overrideVocal?: RouletteVocalFilter) => {
     const vocalMode = overrideVocal ?? rouletteVocal;
     const basePool = categoryTracks.length > 0 ? categoryTracks : tracks;
-    const pool = filterTracksByVocal(basePool, vocalMode);
+    const filtered = filterTracksByVocal(basePool, vocalMode);
+
+    // NEVER silently show a male track under "Female" (or vice versa)!
+    // If the DJ's current songbook has 0 matches for that voice, spin curated Crowd Ideas
+    // that jump straight into Find Any Song to request it!
+    const pool: Array<PublicTrack & { isSuggestion?: boolean }> =
+      filtered.tracks.length > 0
+        ? filtered.tracks
+        : vocalMode !== 'any'
+          ? ROULETTE_CROWD_FALLBACKS[vocalMode].map((s, idx) => ({
+              id: `suggest_${vocalMode}_${idx}`,
+              artist: s.artist,
+              title: s.title,
+              brand: '',
+              isSuggestion: true,
+            }))
+          : basePool;
+
     if (pool.length === 0) {
       setTab('new');
       return;
@@ -1323,10 +1350,10 @@ return (
                   <div className="roulette-vocal-bar" role="group" aria-label="Voice filter for roulette">
                     {(
                       [
-                        { id: 'any', label: '🎲 Any Voice' },
-                        { id: 'male', label: '🎸 Male' },
-                        { id: 'female', label: '✨ Female' },
-                        { id: 'duet', label: '🎤 Duet' },
+                        { id: 'any', label: '🎲 Any' },
+                        { id: 'male', label: `🎸 Male${vocalCounts.male > 0 ? ` (${vocalCounts.male})` : ''}` },
+                        { id: 'female', label: `✨ Female${vocalCounts.female > 0 ? ` (${vocalCounts.female})` : ''}` },
+                        { id: 'duet', label: `🎤 Duet${vocalCounts.duet > 0 ? ` (${vocalCounts.duet})` : ''}` },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1347,7 +1374,12 @@ return (
                 {rouletteTrack ? (
                   <div className={`roulette-result ${spinningRoulette ? 'spinning' : ''}`}>
                     <div className="roulette-result-kicker">
-                      🎲 {spinningRoulette ? 'Spinning the Songbook…' : 'Your Destiny Track!'}
+                      🎲{' '}
+                      {spinningRoulette
+                        ? 'Spinning the Songbook…'
+                        : rouletteTrack.isSuggestion
+                          ? '✨ Crowd Suggestion (Not in book yet — tap Find & Request!)'
+                          : 'Your Destiny Track!'}
                     </div>
                     <div className="roulette-result-song">{rouletteTrack.title}</div>
                     <div className="roulette-result-artist">{rouletteTrack.artist}</div>
@@ -1367,17 +1399,30 @@ return (
                         >
                           <Play size={14} /> Hear It
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          disabled={!acceptingRequests}
-                          onClick={() => {
-                            setCustomDraft(null);
-                            setSelectedTrack(rouletteTrack);
-                          }}
-                        >
-                          Sing This!
-                        </button>
+                        {rouletteTrack.isSuggestion ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setQuery(`${rouletteTrack.artist} ${rouletteTrack.title}`);
+                              setTab('new');
+                            }}
+                          >
+                            <Sparkles size={14} /> Find &amp; Request!
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={!acceptingRequests}
+                            onClick={() => {
+                              setCustomDraft(null);
+                              setSelectedTrack(rouletteTrack);
+                            }}
+                          >
+                            Sing This!
+                          </button>
+                        )}
                       </div>
                     ) : null}
                   </div>

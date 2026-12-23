@@ -167,7 +167,7 @@ export async function exportVirtualDjQrOverlays(params: {
   body { width: 360px; height: 440px; background: transparent; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; }
   .card { width: 344px; height: 424px; border-radius: 26px; background: linear-gradient(155deg, rgba(12, 22, 52, 0.96), rgba(5, 8, 20, 0.96)); border: 3px solid #d4af37; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; box-shadow: 0 14px 32px rgba(0,0,0,0.65); }
   .top { display: flex; align-items: center; gap: 10px; }
-  .logo { width: 42px; height: 42px; border-radius: 10px; border: 2px solid #e5c158; object-fit: cover; }
+  .logo { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(37, 99, 235, 0.7)); }
   .title { font-size: 22px; font-weight: 900; color: #f5dc86; letter-spacing: 0.04em; text-transform: uppercase; }
   .scan { font-size: 13px; font-weight: 800; color: #cbd5f5; letter-spacing: 0.14em; text-transform: uppercase; margin-top: 2px; }
   .qr-box { background: #fff; padding: 10px; border-radius: 16px; border: 3px solid #e5c158; }
@@ -197,7 +197,7 @@ export async function exportVirtualDjQrOverlays(params: {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { width: 1920px; height: 1080px; background: radial-gradient(ellipse 80% 70% at 50% 20%, #152b69 0%, #050814 75%); color: #f8fafc; font-family: 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; gap: 110px; padding: 80px; }
   .left { display: flex; flex-direction: column; align-items: flex-start; max-width: 820px; }
-  .logo { width: 260px; height: 260px; border-radius: 42px; border: 6px solid #e5c158; margin-bottom: 32px; box-shadow: 0 28px 70px rgba(0,0,0,0.65); }
+  .logo { width: 250px; height: 250px; object-fit: contain; margin-bottom: 24px; filter: drop-shadow(0 0 42px rgba(59, 130, 246, 0.75)) drop-shadow(0 18px 36px rgba(0,0,0,0.75)); }
   .kicker { font-size: 26px; font-weight: 800; letter-spacing: 0.24em; color: #e5c158; margin-bottom: 12px; }
   h1 { font-size: 98px; font-weight: 900; line-height: 1; color: #fff; margin-bottom: 14px; }
   .tag { font-size: 42px; font-style: italic; color: #f1d67a; margin-bottom: 34px; }
