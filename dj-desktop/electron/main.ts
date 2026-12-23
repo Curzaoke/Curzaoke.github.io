@@ -54,7 +54,6 @@ import {
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
 import {
-  createSingleTrackVdjDropFile,
   executeVirtualDjScript,
   exportVirtualDjQrOverlays,
   getDefaultVirtualDjDir,
@@ -1282,10 +1281,12 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('vdj:sendTrack', async (_e, item: VdjQueueTrack) => {
     const settings = loadSettings();
-    const dropPath = await createSingleTrackVdjDropFile(settings.vdjDocsDir, item);
-    // Load the singer-tagged M3U into VirtualDJ's sidelist / karaoke queue via VDJScript
-    const escapedPath = dropPath.replace(/'/g, "\\'");
-    return executeVirtualDjScript(settings.vdjNetworkUrl, `sidelist_add '${escapedPath}'`);
+    const mediaPath = resolveDraggableMediaPath(item.filePath) || path.resolve(item.filePath);
+    const safePath = mediaPath.replace(/"/g, '').trim();
+    const safeSinger = (item.singerName || 'Guest').replace(/["'\r\n]/g, ' ').trim();
+    // Send directly to VirtualDJ's live Karaoke Queue with Singer Name (zero disk write / zero OneDrive EPERM!)
+    const script = `karaoke_add "${safePath}" & browser_window karaoke & browser_scroll bottom & browsed_song "singer" "${safeSinger}"`;
+    return executeVirtualDjScript(settings.vdjNetworkUrl, script);
   });
 
   ipcMain.handle('vdj:getDefaultDir', () => getDefaultVirtualDjDir());

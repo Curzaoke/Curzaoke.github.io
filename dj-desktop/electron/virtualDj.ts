@@ -1,4 +1,5 @@
 import { app, BrowserWindow, net } from 'electron';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -20,7 +21,46 @@ function escapeXmlTag(val: string): string {
 }
 
 export function getDefaultVirtualDjDir(): string {
-  return path.join(app.getPath('documents'), 'VirtualDJ');
+  // VirtualDJ 2024-2026 stores data in %LOCALAPPDATA%\VirtualDJ (outside OneDrive!)
+  const localAppData =
+    process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+  const localVdjDir = path.join(localAppData, 'VirtualDJ');
+  if (fsSync.existsSync(localVdjDir)) {
+    return localVdjDir;
+  }
+  const docsVdjDir = path.join(app.getPath('documents'), 'VirtualDJ');
+  // Avoid OneDrive-locked Documents\VirtualDJ if it's not writable
+  try {
+    if (fsSync.existsSync(docsVdjDir)) {
+      fsSync.accessSync(docsVdjDir, fsSync.constants.W_OK);
+      return docsVdjDir;
+    }
+  } catch {
+    return localVdjDir;
+  }
+  return docsVdjDir;
+}
+
+async function ensureWritableDir(preferredDir: string, fallbackSubdir: string): Promise<string> {
+  try {
+    await fs.mkdir(preferredDir, { recursive: true });
+    const probe = path.join(preferredDir, `.curzaoke-write-test-${Date.now()}`);
+    await fs.writeFile(probe, 'ok', 'utf8');
+    await fs.unlink(probe).catch(() => {});
+    return preferredDir;
+  } catch {
+    const localAppData =
+      process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+    const localFallback = path.join(localAppData, 'VirtualDJ', fallbackSubdir);
+    try {
+      await fs.mkdir(localFallback, { recursive: true });
+      return localFallback;
+    } catch {
+      const appFallback = path.join(app.getPath('userData'), 'VirtualDJ', fallbackSubdir);
+      await fs.mkdir(appFallback, { recursive: true });
+      return appFallback;
+    }
+  }
 }
 
 export function buildExtVdjLine(item: VdjQueueTrack): string {
@@ -39,8 +79,7 @@ export async function syncVirtualDjKaraokePlaylist(
   queue: VdjQueueTrack[]
 ): Promise<{ playlistPath: string; count: number }> {
   const baseDir = vdjRootDir.trim() || getDefaultVirtualDjDir();
-  const playlistsDir = path.join(baseDir, 'Playlists');
-  await fs.mkdir(playlistsDir, { recursive: true });
+  const playlistsDir = await ensureWritableDir(path.join(baseDir, 'Playlists'), 'Playlists');
 
   const playlistPath = path.join(playlistsDir, 'Curzaoke Live Queue.m3u');
   const lines: string[] = ['#EXTM3U'];
@@ -65,8 +104,10 @@ export async function createSingleTrackVdjDropFile(
   item: VdjQueueTrack
 ): Promise<string> {
   const baseDir = vdjRootDir.trim() || getDefaultVirtualDjDir();
-  const dropDir = path.join(baseDir, 'Playlists', '_Curzaoke Drop');
-  await fs.mkdir(dropDir, { recursive: true });
+  const dropDir = await ensureWritableDir(
+    path.join(baseDir, 'Playlists', '_Curzaoke Drop'),
+    path.join('Playlists', '_Curzaoke Drop')
+  );
 
   const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || String(Date.now());
   const dropPath = path.join(dropDir, `${safeId}.m3u`);
@@ -85,10 +126,22 @@ export async function executeVirtualDjScript(
 ): Promise<{ ok: boolean; responseText: string }> {
   const base = networkUrl.trim().replace(/\/+$/, '');
   if (!base) {
-    throw new Error('Set VirtualDJ Network Control URL in Settings (e.g. http://127.0.0.1:80).');
+    throw new Error('Set VirtualDJ Network Control URL in Settings (e.g. http://127.0.0.1:8085).');
   }
-  const url = `${base}/execute?script=${encodeURIComponent(script)}`;
-  const res = await net.fetch(url, { method: 'GET' });
+
+  // Prefer POST /execute with raw text/plain body (official VirtualDJ Network Control spec — avoids URL encoding glitches)
+  let res = await net.fetch(`${base}/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: script,
+  });
+
+  // Fallback to GET /execute?script=... for older servers or local simulator
+  if (res.status === 404 || res.status === 405) {
+    const url = `${base}/execute?script=${encodeURIComponent(script)}`;
+    res = await net.fetch(url, { method: 'GET' });
+  }
+
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`VirtualDJ returned HTTP ${res.status}: ${text.slice(0, 120)}`);
@@ -197,8 +250,10 @@ export async function exportVirtualDjQrOverlays(params: {
   upNext?: string;
 }): Promise<{ cornerPath: string; screenPath: string; overlayDir: string }> {
   const baseDir = params.vdjRootDir.trim() || getDefaultVirtualDjDir();
-  const overlayDir = path.join(baseDir, 'Curzaoke Overlay');
-  await fs.mkdir(overlayDir, { recursive: true });
+  const overlayDir = await ensureWritableDir(
+    path.join(baseDir, 'Curzaoke Overlay'),
+    'Curzaoke Overlay'
+  );
 
   const cornerPath = path.join(overlayDir, 'Curzaoke-QR-Corner.png');
   const screenPath = path.join(overlayDir, 'Curzaoke-QR-Screen-1080p.png');
@@ -306,7 +361,8 @@ export async function installVirtualDjFolderPack(vdjRootDir: string): Promise<{
   overlayDir: string;
   guidePath: string;
 }> {
-  const vdjDir = vdjRootDir.trim() || getDefaultVirtualDjDir();
+  const preferredRoot = vdjRootDir.trim() || getDefaultVirtualDjDir();
+  const vdjDir = await ensureWritableDir(preferredRoot, '');
   const playlistsDir = path.join(vdjDir, 'Playlists');
   const requestsDir = path.join(vdjDir, 'Curzaoke Requests');
   const overlayDir = path.join(vdjDir, 'Curzaoke Overlay');
