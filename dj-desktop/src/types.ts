@@ -23,10 +23,22 @@ export interface DjSettings {
   includePinInQr: boolean;
   vdjDocsDir: string;
   vdjNetworkUrl: string;
+  vdjAutoCallEnabled: boolean;
   hasDjAdminKey?: boolean;
 }
 
 export type VdjOverlayTheme = 'midnight-gold' | 'neon-sapphire' | 'ruby-stage' | 'minimal-dark';
+
+export interface VdjDeckSnapshot {
+  deck: 1 | 2;
+  filePath: string;
+  singer: string;
+}
+
+export interface VdjDecksState {
+  connected: boolean;
+  decks: [VdjDeckSnapshot, VdjDeckSnapshot];
+}
 
 export interface VdjQueueTrack {
   id: string;
@@ -169,7 +181,23 @@ export interface KaraokeDesktopApi {
     tagline?: string;
     upNext?: string;
   }) => Promise<{ cornerPath: string; screenPath: string; overlayDir: string }>;
-  flashVdjVideoText: (message: string) => Promise<{ ok: boolean; responseText: string }>;
+  flashVdjVideoText: (
+    message: string,
+    options?: { font?: string; scroll?: boolean }
+  ) => Promise<{ ok: boolean; responseText: string }>;
+  setVdjQrLogo: (payload: {
+    enabled: boolean;
+    djName?: string;
+    guestUrlDisplay?: string;
+    qrDataUrl?: string;
+    pin?: string;
+    pinRequired?: boolean;
+    theme?: VdjOverlayTheme;
+    headline?: string;
+    tagline?: string;
+    upNext?: string;
+  }) => Promise<{ ok: boolean; enabled: boolean; cornerPath: string }>;
+  getVdjDecksState: () => Promise<VdjDecksState>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
   installVdjFolderPack: () => Promise<{
     vdjDir: string;

@@ -86,6 +86,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [minimizeToTray, setMinimizeToTray] = useState(settings.minimizeToTray);
   const [vdjDocsDir, setVdjDocsDir] = useState(settings.vdjDocsDir);
   const [vdjNetworkUrl, setVdjNetworkUrl] = useState(settings.vdjNetworkUrl || 'http://127.0.0.1:80');
+  const [vdjAutoCallEnabled, setVdjAutoCallEnabled] = useState(
+    settings.vdjAutoCallEnabled !== false
+  );
   const [vdjTestStatus, setVdjTestStatus] = useState('');
 
   // Closed / Next Show Promo Card state (synced directly to live Curzaoke app!)
@@ -142,6 +145,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       minimizeToTray,
       vdjDocsDir: vdjDocsDir.trim(),
       vdjNetworkUrl: vdjNetworkUrl.trim(),
+      vdjAutoCallEnabled,
     });
 
     if (djKeyInput.trim()) {
@@ -452,6 +456,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </div>
               {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={vdjAutoCallEnabled}
+                onChange={(e) => setVdjAutoCallEnabled(e.target.checked)}
+              />
+              <span>
+                <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Double-clicking / loading a
+                singer&apos;s song onto Deck 1 or 2 automatically buzzes their phone (&ldquo;It&apos;s
+                Your Turn!&rdquo;), alerts the next singer (&ldquo;Up Next!&rdquo;), and marks the
+                previous song Done.
+              </span>
             </label>
 
             <div className="control-card">

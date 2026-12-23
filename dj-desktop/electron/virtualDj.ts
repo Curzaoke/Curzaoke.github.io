@@ -149,15 +149,143 @@ export async function executeVirtualDjScript(
   return { ok: true, responseText: text };
 }
 
+export async function queryVirtualDjScript(
+  networkUrl: string,
+  script: string,
+  timeoutMs = 1500
+): Promise<string> {
+  const base = networkUrl.trim().replace(/\/+$/, '');
+  if (!base) {
+    throw new Error('VirtualDJ Network Control URL is empty.');
+  }
+
+  let res = await net.fetch(`${base}/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: script,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (res.status === 404 || res.status === 405) {
+    res = await net.fetch(`${base}/query?script=${encodeURIComponent(script)}`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  const text = (await res.text()).trim();
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  // VirtualDJ often returns quoted strings like "C:\path\song.mp4" — unwrap cleanly
+  return text.replace(/^"(.*)"$/, '$1').trim();
+}
+
 export async function testVirtualDjConnection(
   networkUrl: string
 ): Promise<{ ok: boolean; version: string }> {
-  const base = networkUrl.trim().replace(/\/+$/, '');
-  if (!base) throw new Error('VirtualDJ Network Control URL is empty.');
-  const res = await net.fetch(`${base}/query?script=get_version`, { method: 'GET' });
-  const text = (await res.text()).trim();
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = await queryVirtualDjScript(networkUrl, 'get_version', 2500);
   return { ok: true, version: text || 'Connected' };
+}
+
+export interface VdjDeckSnapshot {
+  deck: 1 | 2;
+  filePath: string;
+  singer: string;
+}
+
+export interface VdjDecksState {
+  connected: boolean;
+  decks: [VdjDeckSnapshot, VdjDeckSnapshot];
+}
+
+export async function getVirtualDjDecksState(networkUrl: string): Promise<VdjDecksState> {
+  const base = networkUrl.trim().replace(/\/+$/, '');
+  if (!base) {
+    return {
+      connected: false,
+      decks: [
+        { deck: 1, filePath: '', singer: '' },
+        { deck: 2, filePath: '', singer: '' },
+      ],
+    };
+  }
+  try {
+    const [d1Path, d1Singer, d2Path, d2Singer] = await Promise.all([
+      queryVirtualDjScript(base, 'deck 1 get_filepath', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 1 get_loaded_song "singer"', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 2 get_filepath', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 2 get_loaded_song "singer"', 1200).catch(() => ''),
+    ]);
+    // Verify connection explicitly if both decks are empty
+    if (!d1Path && !d2Path) {
+      await queryVirtualDjScript(base, 'get_version', 1200);
+    }
+    return {
+      connected: true,
+      decks: [
+        { deck: 1, filePath: d1Path, singer: d1Singer },
+        { deck: 2, filePath: d2Path, singer: d2Singer },
+      ],
+    };
+  } catch {
+    return {
+      connected: false,
+      decks: [
+        { deck: 1, filePath: '', singer: '' },
+        { deck: 2, filePath: '', singer: '' },
+      ],
+    };
+  }
+}
+
+export async function flashVirtualDjTextBanner(
+  networkUrl: string,
+  message: string,
+  options?: { font?: string; scroll?: boolean }
+): Promise<{ ok: boolean; responseText: string }> {
+  const clean = message.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!clean) {
+    return executeVirtualDjScript(
+      networkUrl,
+      'video_fx "text" off & effect_string "text" 2 "" & deck master effect_string "text" 2 ""'
+    );
+  }
+  const cmds: string[] = [
+    'video_fx "text" on',
+    `effect_string "text" 2 "${clean}"`,
+    `deck master effect_string "text" 2 "${clean}"`,
+  ];
+  if (options?.font) {
+    const safeFont = options.font.replace(/["'\r\n]/g, '').trim();
+    if (safeFont) {
+      cmds.push(`effect_string "text" 1 "${safeFont}"`);
+      cmds.push(`deck master effect_string "text" 1 "${safeFont}"`);
+    }
+  }
+  if (typeof options?.scroll === 'boolean') {
+    const mode = options.scroll ? 'on' : 'off';
+    cmds.push(`effect_button "text" 2 ${mode}`);
+    cmds.push(`deck master effect_button "text" 2 ${mode}`);
+  }
+  return executeVirtualDjScript(networkUrl, cmds.join(' & '));
+}
+
+export async function setVirtualDjQrLogo(
+  networkUrl: string,
+  enabled: boolean,
+  imagePath?: string
+): Promise<{ ok: boolean; responseText: string }> {
+  if (!enabled) {
+    return executeVirtualDjScript(networkUrl, 'setting "videoLogo" 0');
+  }
+  const cmds: string[] = [];
+  if (imagePath) {
+    const safePath = imagePath.replace(/"/g, '').trim();
+    cmds.push(`setting "videoLogoImage" "${safePath}"`);
+  }
+  cmds.push('setting "videoLogo" 1');
+  return executeVirtualDjScript(networkUrl, cmds.join(' & '));
 }
 
 async function renderHtmlToPng(html: string, width: number, height: number, outPath: string): Promise<void> {

@@ -56,8 +56,11 @@ import { KaraokeFolderWatcher } from './folderWatcher';
 import {
   executeVirtualDjScript,
   exportVirtualDjQrOverlays,
+  flashVirtualDjTextBanner,
   getDefaultVirtualDjDir,
+  getVirtualDjDecksState,
   installVirtualDjFolderPack,
+  setVirtualDjQrLogo,
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
   type VdjOverlayTheme,
@@ -1326,17 +1329,71 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Trigger VirtualDJ's built-in "text" Video FX via Network Control!
-  ipcMain.handle('vdj:flashVideoText', async (_e, message: string) => {
-    const settings = loadSettings();
-    const clean = message.replace(/'/g, '').replace(/\r?\n/g, ' ').trim().slice(0, 120);
-    if (!clean) {
-      return executeVirtualDjScript(settings.vdjNetworkUrl, `video_fx 'text' off`);
+  // Trigger VirtualDJ's built-in "text" Video FX via Network Control using effect_string slot 2!
+  ipcMain.handle(
+    'vdj:flashVideoText',
+    async (_e, message: string, options?: { font?: string; scroll?: boolean }) => {
+      const settings = loadSettings();
+      return flashVirtualDjTextBanner(settings.vdjNetworkUrl, message, options);
     }
-    return executeVirtualDjScript(
-      settings.vdjNetworkUrl,
-      `video_fx 'text' text '${clean}' & video_fx 'text' on`
-    );
+  );
+
+  // 1-Click Show/Hide Curzaoke QR Code directly on VirtualDJ's live video output!
+  ipcMain.handle(
+    'vdj:setQrLogo',
+    async (
+      _e,
+      payload: {
+        enabled: boolean;
+        djName?: string;
+        guestUrlDisplay?: string;
+        qrDataUrl?: string;
+        pin?: string;
+        pinRequired?: boolean;
+        theme?: VdjOverlayTheme;
+        headline?: string;
+        tagline?: string;
+        upNext?: string;
+      }
+    ) => {
+      const settings = loadSettings();
+      if (!payload.enabled) {
+        await setVirtualDjQrLogo(settings.vdjNetworkUrl, false);
+        return { ok: true, enabled: false, cornerPath: '' };
+      }
+      let cornerPath = '';
+      if (payload.qrDataUrl) {
+        let logoDataUrl = '';
+        try {
+          const buf = await fs.readFile(getAppIconPath());
+          logoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+        } catch {
+          // optional
+        }
+        const exported = await exportVirtualDjQrOverlays({
+          vdjRootDir: settings.vdjDocsDir,
+          logoDataUrl,
+          djName: payload.djName || settings.djName,
+          guestUrlDisplay: payload.guestUrlDisplay || settings.guestPublicUrl,
+          qrDataUrl: payload.qrDataUrl,
+          pin: payload.pin || '',
+          pinRequired: Boolean(payload.pinRequired),
+          theme: payload.theme,
+          headline: payload.headline,
+          tagline: payload.tagline,
+          upNext: payload.upNext,
+        });
+        cornerPath = exported.cornerPath;
+      }
+      await setVirtualDjQrLogo(settings.vdjNetworkUrl, true, cornerPath || undefined);
+      return { ok: true, enabled: true, cornerPath };
+    }
+  );
+
+  // Poll VirtualDJ Deck 1 & Deck 2 loaded tracks for Hands-Free Auto-Call Singer!
+  ipcMain.handle('vdj:getDecksState', async () => {
+    const settings = loadSettings();
+    return getVirtualDjDecksState(settings.vdjNetworkUrl);
   });
 
   // Built-in VirtualDJ Test Simulator (lets you test VDJ without owning/installing VirtualDJ!)

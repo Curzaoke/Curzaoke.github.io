@@ -80,7 +80,11 @@ export const App: React.FC = () => {
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
   const [vdjDockActive, setVdjDockActive] = useState(false);
+  const [vdjLiveConnected, setVdjLiveConnected] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const prevVdjDeckPathsRef = useRef<{ 1: string; 2: string } | null>(null);
+  const autoCalledIdsRef = useRef<Set<string>>(new Set());
+  const activeQueueRef = useRef<ResolvedRequest[]>([]);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
   const knownOnMyWaySigs = useRef<Set<string>>(new Set());
@@ -848,6 +852,135 @@ export const App: React.FC = () => {
     notify(`Marked ${req.singerName} as Missed Stage (they can re-request from their phone).`);
   };
 
+  // Keep activeQueueRef fresh for the VirtualDJ Deck Watcher without restarting its interval
+  useEffect(() => {
+    activeQueueRef.current = activeQueue;
+  }, [activeQueue]);
+
+  // Hands-Free VirtualDJ Deck Watcher:
+  // When the DJ double-clicks / loads a singer's track onto Deck 1 or Deck 2 in VirtualDJ,
+  // Curzaoke automatically sends "It's Your Turn!" to that singer, "Up Next!" to the next singer,
+  // and marks the previous playing song Done!
+  useEffect(() => {
+    if (!settings?.vdjNetworkUrl?.trim()) {
+      setVdjLiveConnected(false);
+      prevVdjDeckPathsRef.current = null;
+      return;
+    }
+
+    const normPath = (p: string) => p.trim().toLowerCase().replace(/\//g, '\\');
+    const pathStem = (p: string) => {
+      const file = normPath(p).split('\\').pop() || '';
+      return file.replace(/\.[^.]+$/, '');
+    };
+    const pathsMatch = (a: string, b: string) => {
+      if (!a || !b) return false;
+      const na = normPath(a);
+      const nb = normPath(b);
+      if (na === nb) return true;
+      const sa = pathStem(na);
+      const sb = pathStem(nb);
+      return Boolean(sa && sb && sa === sb);
+    };
+
+    let cancelled = false;
+
+    const pollVdjDecks = async () => {
+      try {
+        const state = await window.karaokeApi.getVdjDecksState();
+        if (cancelled) return;
+        setVdjLiveConnected(state.connected);
+        if (!state.connected) {
+          prevVdjDeckPathsRef.current = null;
+          return;
+        }
+
+        const d1 = state.decks[0];
+        const d2 = state.decks[1];
+        const curr = { 1: normPath(d1.filePath), 2: normPath(d2.filePath) };
+
+        // First poll after connect: seed current decks so we never fire false notifications on startup
+        if (!prevVdjDeckPathsRef.current) {
+          prevVdjDeckPathsRef.current = curr;
+          return;
+        }
+
+        const prev = prevVdjDeckPathsRef.current;
+        prevVdjDeckPathsRef.current = curr;
+
+        if (settings.vdjAutoCallEnabled === false) return;
+
+        const changedDecks: Array<{ deck: 1 | 2; filePath: string; singer: string }> = [];
+        if (curr[1] && curr[1] !== prev[1]) changedDecks.push(d1);
+        if (curr[2] && curr[2] !== prev[2]) changedDecks.push(d2);
+
+        if (changedDecks.length === 0) return;
+
+        const queueSnapshot = activeQueueRef.current;
+
+        for (const deckInfo of changedDecks) {
+          const candidates = queueSnapshot.filter(
+            (r) =>
+              r.status === 'approved' &&
+              !autoCalledIdsRef.current.has(r.id) &&
+              r.localFilePath &&
+              pathsMatch(r.localFilePath, deckInfo.filePath)
+          );
+          if (candidates.length === 0) continue;
+
+          // If two singers queued the same song, prefer the one whose name matches VirtualDJ's singer tag
+          const vdjSingerLower = deckInfo.singer.trim().toLowerCase();
+          const matchedReq =
+            (vdjSingerLower &&
+              candidates.find((c) => c.singerName.trim().toLowerCase() === vdjSingerLower)) ||
+            candidates[0];
+
+          autoCalledIdsRef.current.add(matchedReq.id);
+
+          // 1. Automatically mark any previous "Now Singing" track as Done if it's no longer on Deck 1 or 2
+          const prevPlaying = queueSnapshot.filter(
+            (r) =>
+              r.status === 'playing' &&
+              r.id !== matchedReq.id &&
+              (!r.localFilePath ||
+                (!pathsMatch(r.localFilePath, d1.filePath) &&
+                  !pathsMatch(r.localFilePath, d2.filePath)))
+          );
+          for (const doneReq of prevPlaying) {
+            await mutateRequest(doneReq, { status: 'done' }).catch(() => {});
+          }
+
+          // 2. Automatically call the newly loaded singer to the stage!
+          await handleCallSinger(matchedReq).catch(() => {});
+          notify(
+            `🎧 VDJ Deck ${deckInfo.deck} loaded → Auto-called ${matchedReq.singerName} to the stage!`
+          );
+
+          // 3. Automatically send "Up Next!" heads-up to the next approved singer waiting behind them
+          const nextUp = queueSnapshot.find(
+            (r) =>
+              r.status === 'approved' &&
+              r.id !== matchedReq.id &&
+              !autoCalledIdsRef.current.has(r.id) &&
+              !r.djNote?.startsWith('UP_NEXT::')
+          );
+          if (nextUp) {
+            await handleNotifyUpNext(nextUp).catch(() => {});
+          }
+        }
+      } catch {
+        if (!cancelled) setVdjLiveConnected(false);
+      }
+    };
+
+    pollVdjDecks();
+    const iv = window.setInterval(pollVdjDecks, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(iv);
+    };
+  }, [settings?.vdjNetworkUrl, settings?.vdjAutoCallEnabled, cloudConnected]);
+
   const handleDjSearchDownloadComplete = async (meta: {
     artist: string;
     title: string;
@@ -934,10 +1067,32 @@ export const App: React.FC = () => {
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}
           </span>
           {!vdjDockActive ? (
-            <span className={`titlebar-pill ${cloudConnected ? 'live' : ''}`}>
-              <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
-              {cloudConnected ? 'Booth Live' : 'Offline'}
-            </span>
+            <>
+              <span className={`titlebar-pill ${cloudConnected ? 'live' : ''}`}>
+                <span className={`status-dot ${cloudConnected ? 'online' : ''}`} />
+                {cloudConnected ? 'Booth Live' : 'Offline'}
+              </span>
+              {vdjLiveConnected ? (
+                <button
+                  type="button"
+                  className={`titlebar-pill ${settings?.vdjAutoCallEnabled !== false ? 'live' : ''}`}
+                  style={{ cursor: 'pointer', WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  title="Hands-Free VirtualDJ Auto-Call: Double-click any karaoke song in VDJ to auto-call that singer to the stage! Click to toggle."
+                  onClick={() =>
+                    handleSaveSettings({
+                      vdjAutoCallEnabled: settings?.vdjAutoCallEnabled === false,
+                    })
+                  }
+                >
+                  <span
+                    className={`status-dot ${settings?.vdjAutoCallEnabled !== false ? 'online' : ''}`}
+                  />
+                  {settings?.vdjAutoCallEnabled !== false
+                    ? 'VDJ Auto-Call ON'
+                    : 'VDJ Auto-Call OFF'}
+                </button>
+              ) : null}
+            </>
           ) : (
             <span
               className={`status-dot ${cloudConnected ? 'online' : ''}`}

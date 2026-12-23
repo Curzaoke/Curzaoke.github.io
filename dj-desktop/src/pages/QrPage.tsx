@@ -51,11 +51,16 @@ export const QrPage: React.FC<QrPageProps> = ({
   const [pinInput, setPinInput] = useState(currentPin || '4829');
   const [saving, setSaving] = useState(false);
   const [tvOpen, setTvOpen] = useState(false);
+  const [vdjQrVisible, setVdjQrVisible] = useState(false);
+  const [togglingVdjQr, setTogglingVdjQr] = useState(false);
+  const [lastVdjQrPath, setLastVdjQrPath] = useState('');
   const [exportingVdj, setExportingVdj] = useState(false);
   const [overlayTheme, setOverlayTheme] = useState<VdjOverlayTheme>('midnight-gold');
   const [overlayHeadline, setOverlayHeadline] = useState('SCAN TO REQUEST');
   const [overlayTagline, setOverlayTagline] = useState("everybody's a star");
   const [vdjTextBanner, setVdjTextBanner] = useState('');
+  const [vdjTextFont, setVdjTextFont] = useState('Impact');
+  const [vdjTextScroll, setVdjTextScroll] = useState(false);
   const [sendingVdjText, setSendingVdjText] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -199,6 +204,41 @@ export const QrPage: React.FC<QrPageProps> = ({
     }
   };
 
+  const handleToggleVdjQrLogo = async () => {
+    if (!qrDataUrl) return;
+    setTogglingVdjQr(true);
+    try {
+      const nextEnabled = !vdjQrVisible;
+      const res = await window.karaokeApi.setVdjQrLogo({
+        enabled: nextEnabled,
+        djName: settings.djName,
+        guestUrlDisplay: baseGuestUrl,
+        qrDataUrl,
+        pin: activePin,
+        pinRequired: Boolean(gig?.pinRequired),
+        theme: overlayTheme,
+        headline: overlayHeadline,
+        tagline: overlayTagline,
+        upNext: upNextLabel,
+      });
+      setVdjQrVisible(res.enabled);
+      if (res.cornerPath) setLastVdjQrPath(res.cornerPath);
+      onNotify(
+        res.enabled
+          ? 'QR Code turned ON inside VirtualDJ Video Screen!'
+          : 'QR Code hidden on VirtualDJ Video Screen.'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `Could not toggle VDJ QR (${err.message}). Make sure VirtualDJ Network Control is running.`
+          : 'Connect VirtualDJ Network Control in Settings first.'
+      );
+    } finally {
+      setTogglingVdjQr(false);
+    }
+  };
+
   const handleExportVdjOverlays = async () => {
     if (!qrDataUrl) return;
     setExportingVdj(true);
@@ -300,11 +340,25 @@ export const QrPage: React.FC<QrPageProps> = ({
               <div className="btn-row wrap" style={{ justifyContent: 'center', marginBottom: 12 }}>
                 <button
                   type="button"
-                  className={`btn btn-sm ${tvOpen ? 'btn-danger' : 'btn-primary'}`}
+                  className={`btn btn-sm ${vdjQrVisible ? 'btn-danger' : 'btn-primary'}`}
+                  disabled={togglingVdjQr}
+                  onClick={handleToggleVdjQrLogo}
+                  title="Renders your themed QR PNG and turns VirtualDJ's Video Logo overlay ON/OFF in 1 click"
+                >
+                  <Sparkles size={15} />
+                  {togglingVdjQr
+                    ? 'Updating VDJ…'
+                    : vdjQrVisible
+                      ? 'Hide QR on VDJ Screen'
+                      : 'Show QR on VDJ Screen'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${tvOpen ? 'btn-danger' : 'btn-secondary'}`}
                   onClick={handleToggleTvOverlay}
                 >
                   <Tv size={15} />
-                  {tvOpen ? 'Hide 2nd Screen TV Overlay' : 'Float QR on 2nd Screen (TV)'}
+                  {tvOpen ? 'Hide 2nd Screen TV Overlay' : 'Float QR on 2nd Screen'}
                 </button>
                 <button
                   type="button"
@@ -314,7 +368,7 @@ export const QrPage: React.FC<QrPageProps> = ({
                   title="Saves Curzaoke-QR-Corner.png (for VirtualDJ Video Logo) & 1080p Slideshow PNG"
                 >
                   <ImageDown size={15} />
-                  {exportingVdj ? 'Exporting…' : 'Export for VDJ Video Screen'}
+                  {exportingVdj ? 'Exporting…' : 'Export PNGs'}
                 </button>
               </div>
 
@@ -337,12 +391,33 @@ export const QrPage: React.FC<QrPageProps> = ({
                 </button>
               </div>
 
-              <div className="muted-xs" style={{ marginTop: 12, textAlign: 'center', lineHeight: 1.5 }}>
-                <strong>VirtualDJ Screen Tip:</strong> Select{' '}
-                <code>Documents\VirtualDJ\Curzaoke Overlay\Curzaoke-QR-Corner.png</code> in
-                VirtualDJ → <em>Settings → Video → Video Logo</em> (or <em>Video FX → Slideshow</em>
-                ).
-              </div>
+              {lastVdjQrPath ? (
+                <div className="muted-xs" style={{ marginTop: 10, textAlign: 'center', lineHeight: 1.5 }}>
+                  <strong>QR Image Saved:</strong> <code>{lastVdjQrPath}</code>{' '}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    style={{ marginLeft: 4 }}
+                    onClick={async () => {
+                      await window.karaokeApi.copyText(lastVdjQrPath);
+                      onNotify('Copied QR overlay image path!');
+                    }}
+                  >
+                    Copy Path
+                  </button>
+                  <br />
+                  <em>
+                    First time only: if VirtualDJ shows its default logo, paste this path once into
+                    VDJ Settings → Options → <code>videoLogoImage</code>, then 1-click Show/Hide
+                    works forever!
+                  </em>
+                </div>
+              ) : (
+                <div className="muted-xs" style={{ marginTop: 12, textAlign: 'center', lineHeight: 1.5 }}>
+                  <strong>1-Click VDJ QR:</strong> Click <strong>Show QR on VDJ Screen</strong>{' '}
+                  above to push your themed QR badge straight to VirtualDJ&apos;s Video Logo layer.
+                </div>
+              )}
 
               <div className="control-card-col" style={{ width: '100%', marginTop: 14 }}>
                 <div className="label-inline" style={{ marginBottom: 6 }}>
@@ -384,7 +459,7 @@ export const QrPage: React.FC<QrPageProps> = ({
                     maxLength={50}
                   />
                 </div>
-                <div className="inline-form">
+                <div className="inline-form" style={{ marginBottom: 8 }}>
                   <input
                     type="text"
                     value={vdjTextBanner}
@@ -392,46 +467,72 @@ export const QrPage: React.FC<QrPageProps> = ({
                     placeholder="Live VDJ Text FX message (e.g. Up Next: Sarah!)"
                     maxLength={100}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    disabled={sendingVdjText || !vdjTextBanner.trim()}
-                    onClick={async () => {
-                      setSendingVdjText(true);
-                      try {
-                        await window.karaokeApi.flashVdjVideoText(vdjTextBanner.trim());
-                        onNotify('Flashed live Text Video FX onto VirtualDJ screen!');
-                      } catch (err) {
-                        onNotify(
-                          err instanceof Error
-                            ? `VDJ Network Control not connected (${err.message})`
-                            : 'Connect Network Control in VDJ Extensions first.'
-                        );
-                      } finally {
-                        setSendingVdjText(false);
-                      }
-                    }}
+                  <select
+                    value={vdjTextFont}
+                    onChange={(e) => setVdjTextFont(e.target.value)}
+                    aria-label="VDJ Text Font"
+                    style={{ maxWidth: 125 }}
                   >
-                    Send to VDJ Screen
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    disabled={sendingVdjText}
-                    onClick={async () => {
-                      setSendingVdjText(true);
-                      try {
-                        await window.karaokeApi.flashVdjVideoText('');
-                        onNotify('Cleared VirtualDJ Text Video FX.');
-                      } catch {
-                        // ignore
-                      } finally {
-                        setSendingVdjText(false);
-                      }
-                    }}
-                  >
-                    Clear
-                  </button>
+                    <option value="Impact">Impact</option>
+                    <option value="Arial Black">Arial Black</option>
+                    <option value="Segoe UI">Segoe UI</option>
+                    <option value="Georgia">Georgia</option>
+                  </select>
+                </div>
+                <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <label className="checkbox-row" style={{ margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={vdjTextScroll}
+                      onChange={(e) => setVdjTextScroll(e.target.checked)}
+                    />
+                    <span className="muted-xs">Scrolling ticker</span>
+                  </label>
+                  <div className="btn-row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={sendingVdjText || !vdjTextBanner.trim()}
+                      onClick={async () => {
+                        setSendingVdjText(true);
+                        try {
+                          await window.karaokeApi.flashVdjVideoText(vdjTextBanner.trim(), {
+                            font: vdjTextFont,
+                            scroll: vdjTextScroll,
+                          });
+                          onNotify(`Flashed "${vdjTextBanner.trim()}" onto VirtualDJ screen!`);
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? `VDJ Network Control not connected (${err.message})`
+                              : 'Connect Network Control in VDJ Extensions first.'
+                          );
+                        } finally {
+                          setSendingVdjText(false);
+                        }
+                      }}
+                    >
+                      Send to VDJ Screen
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      disabled={sendingVdjText}
+                      onClick={async () => {
+                        setSendingVdjText(true);
+                        try {
+                          await window.karaokeApi.flashVdjVideoText('');
+                          onNotify('Cleared VirtualDJ Text Video FX.');
+                        } catch {
+                          // ignore
+                        } finally {
+                          setSendingVdjText(false);
+                        }
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
                 </div>
               </div>
             </>

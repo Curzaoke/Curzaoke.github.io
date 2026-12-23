@@ -25,6 +25,7 @@ export interface DjSettings {
   includePinInQr: boolean;
   vdjDocsDir: string;
   vdjNetworkUrl: string;
+  vdjAutoCallEnabled: boolean;
   hasDjAdminKey?: boolean;
 }
 
@@ -49,6 +50,7 @@ const DEFAULT_SETTINGS: DjSettings = {
   includePinInQr: true,
   vdjDocsDir: '',
   vdjNetworkUrl: 'http://127.0.0.1:80',
+  vdjAutoCallEnabled: true,
 };
 
 function getSettingsPath(): string {
