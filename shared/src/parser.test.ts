@@ -9,6 +9,7 @@ import {
   normalizeForSearch,
   makeTrackId,
   moderateGuestSubmission,
+  groupDuplicateTracks,
 } from './index.js';
 
 test('parses standard DiscID - Artist - Title format', () => {
@@ -199,4 +200,25 @@ test('cleanYouTubeKaraokeTitle strips karaoke channel clutter and parses Artist 
     cleanYouTubeKaraokeTitle('Adele - Hello (Acoustic) (Official Karaoke Video)'),
     { artist: 'Adele', title: 'Hello (Acoustic)' }
   );
+});
+
+test('groupDuplicateTracks bunches multi-provider karaoke copies into clean unique songs', () => {
+  const groups = groupDuplicateTracks([
+    { id: '1', artist: 'Neil Diamond', title: 'Sweet Caroline', brand: 'Sound Choice' },
+    { id: '2', artist: 'Neil Diamond', title: 'Sweet Caroline (Karaoke)', brand: 'Sunfly' },
+    { id: '3', artist: 'Neil Diamond', title: 'Sweet Caroline [ZM]', brand: 'Zoom' },
+    { id: '4', artist: 'The Beatles', title: 'Help!', brand: 'Sunfly' },
+    { id: '5', artist: 'Beatles', title: 'Help', brand: 'KaraFun' },
+  ]);
+
+  assert.equal(groups.length, 2);
+  const beatles = groups.find((g) => g.primary.title.toLowerCase().includes('help'));
+  assert.ok(beatles);
+  assert.equal(beatles.variants.length, 2);
+  assert.equal(beatles.primary.brand, 'Sunfly');
+
+  const neil = groups.find((g) => g.primary.artist === 'Neil Diamond');
+  assert.ok(neil);
+  assert.equal(neil.variants.length, 3);
+  assert.equal(neil.brands.length, 3);
 });

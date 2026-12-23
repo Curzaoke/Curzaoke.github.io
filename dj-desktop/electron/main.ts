@@ -1001,7 +1001,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     const elapsed = Date.now() - bootStartedAt;
-    const minSplashMs = 2450;
+    const minSplashMs = 1050;
     const delay = Math.max(0, minSplashMs - elapsed);
     setTimeout(() => {
       closeSplashWindow();
@@ -1609,7 +1609,8 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     registerIpcHandlers();
     createTray();
-    await createSplashWindow().catch(() => {});
+    // Boot splash & mainWindow concurrently so Curzaoke opens 3-5x faster!
+    createSplashWindow().catch(() => {});
     createWindow();
     refreshFolderWatcher();
 

@@ -93,23 +93,27 @@ export const App: React.FC = () => {
     window.setTimeout(() => setToast(''), 3800);
   };
 
-  // Load persisted settings, local library index, yt-dlp status, VDJ Dock, & window state on boot
+  // Load persisted settings, local library index, VDJ Dock, & window state IMMEDIATELY on boot
+  // (never block first paint on yt-dlp or GitHub update checks!)
   useEffect(() => {
     (async () => {
-      const [loadedSettings, loadedIndex, dlp, dockState, maxState] = await Promise.all([
+      const [loadedSettings, loadedIndex, dockState, maxState] = await Promise.all([
         window.karaokeApi.getSettings(),
         window.karaokeApi.getLibraryIndex(),
-        window.karaokeApi.getYtDlpStatus(),
         window.karaokeApi.getVdjDockState(),
         window.karaokeApi.isWindowMaximized(),
       ]);
       setSettings(loadedSettings);
       setTracks(loadedIndex.tracks);
       setScannedAt(loadedIndex.scannedAt);
-      setYtdlpStatus(dlp);
       setVdjDockActive(dockState.vdjDockActive);
       setIsMaximized(maxState.maximized);
-      // Silently check GitHub Releases for a newer Curzaoke desktop build on launch
+
+      // Background non-blocking checks after UI is already visible
+      window.karaokeApi
+        .getYtDlpStatus()
+        .then((dlp) => setYtdlpStatus(dlp))
+        .catch(() => {});
       window.karaokeApi
         .checkForAppUpdate()
         .then((info) => setAppUpdate(info))

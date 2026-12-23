@@ -22,17 +22,20 @@ import {
   Users,
   ExternalLink,
 } from 'lucide-react';
-import type {
-  DuetPreference,
-  GigPublicDoc,
-  OpenDuetCall,
-  PublicTrack,
-  SongRequestDoc,
+import {
+  groupDuplicateTracks,
+  type DuetPreference,
+  type GigPublicDoc,
+  type GroupedTrack,
+  type OpenDuetCall,
+  type PublicTrack,
+  type SongRequestDoc,
 } from '@karaoke-desk/shared';
 import { buildSearchIndex, searchTracks } from './lib/search';
 import {
+  categorizeTrack,
   filterTracksByVocal,
-  matchTracksForCategory,
+  inferTrackVocalStyle,
   ROULETTE_CROWD_FALLBACKS,
   SONG_CATEGORIES,
   type RouletteVocalFilter,
@@ -671,9 +674,49 @@ return () => window.clearInterval(timer);
     }
   };
 
+  // Group duplicate karaoke provider copies (Sunfly, Zoom, Sound Choice, KaraFun, etc.)
+  // into 1 clean row per unique song AND precompute category/vocal buckets in ONE fast O(N) pass!
+  const {
+    uniqueTracks,
+    groupByTrackId,
+    tracksByCategory,
+    categoryCounts,
+  } = useMemo(() => {
+    const groups = groupDuplicateTracks(tracks);
+    const unique: PublicTrack[] = new Array(groups.length);
+    const byId = new Map<string, GroupedTrack<PublicTrack>>();
+    const catMap: Record<string, PublicTrack[]> = {};
+    const counts: Record<string, number> = {};
+    for (const c of SONG_CATEGORIES) {
+      catMap[c.id] = [];
+      counts[c.id] = 0;
+    }
+
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      unique[i] = g.primary;
+      byId.set(g.primary.id, g);
+      const cats = categorizeTrack(g.primary);
+      for (let j = 0; j < cats.length; j++) {
+        const cid = cats[j];
+        if (catMap[cid]) {
+          catMap[cid].push(g.primary);
+          counts[cid] += 1;
+        }
+      }
+    }
+
+    return {
+      uniqueTracks: unique,
+      groupByTrackId: byId,
+      tracksByCategory: catMap,
+      categoryCounts: counts,
+    };
+  }, [tracks]);
+
   const categoryTracks = useMemo(
-    () => (selectedCategoryId ? matchTracksForCategory(tracks, selectedCategoryId) : tracks),
-    [tracks, selectedCategoryId]
+    () => (selectedCategoryId ? tracksByCategory[selectedCategoryId] ?? [] : uniqueTracks),
+    [uniqueTracks, tracksByCategory, selectedCategoryId]
   );
   const searchIndex = useMemo(() => buildSearchIndex(categoryTracks), [categoryTracks]);
   const filteredTracks = useMemo(
@@ -686,26 +729,23 @@ return () => window.clearInterval(timer);
     [selectedCategoryId]
   );
 
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const c of SONG_CATEGORIES) {
-      counts[c.id] = matchTracksForCategory(tracks, c.id).length;
-    }
-    return counts;
-  }, [tracks]);
-
   const vocalCounts = useMemo(() => {
-    const basePool = categoryTracks.length > 0 ? categoryTracks : tracks;
-    return {
-      male: filterTracksByVocal(basePool, 'male').tracks.length,
-      female: filterTracksByVocal(basePool, 'female').tracks.length,
-      duet: filterTracksByVocal(basePool, 'duet').tracks.length,
-    };
-  }, [categoryTracks, tracks]);
+    const basePool = categoryTracks.length > 0 ? categoryTracks : uniqueTracks;
+    let male = 0;
+    let female = 0;
+    let duet = 0;
+    for (let i = 0; i < basePool.length; i++) {
+      const v = inferTrackVocalStyle(basePool[i]);
+      if (v === 'male') male += 1;
+      else if (v === 'female') female += 1;
+      else if (v === 'duet') duet += 1;
+    }
+    return { male, female, duet };
+  }, [categoryTracks, uniqueTracks]);
 
   const handleSpinRoulette = (overrideVocal?: RouletteVocalFilter) => {
     const vocalMode = overrideVocal ?? rouletteVocal;
-    const basePool = categoryTracks.length > 0 ? categoryTracks : tracks;
+    const basePool = categoryTracks.length > 0 ? categoryTracks : uniqueTracks;
     const filtered = filterTracksByVocal(basePool, vocalMode);
 
     // NEVER silently show a male track under "Female" (or vice versa)!
@@ -1085,7 +1125,7 @@ return (
             <div className="hero-stat">
               <Mic2 size={14} className="text-gold" />
               <span>
-                <strong>{tracks.length.toLocaleString()}</strong> songs ready to sing
+                <strong>{uniqueTracks.length.toLocaleString()}</strong> songs ready to sing
               </span>
             </div>
 
@@ -1535,7 +1575,7 @@ return (
                         ? `${categoryTracks.length} ${selectedCategory.label} track${
                             categoryTracks.length === 1 ? '' : 's'
                           }`
-                        : `${tracks.length.toLocaleString()} songs in collection`}
+                        : `${uniqueTracks.length.toLocaleString()} unique songs in collection`}
                   </span>
                   <button
                     type="button"
@@ -1550,7 +1590,9 @@ return (
                   {filteredTracks.map((track) => {
                     const isPlaying = previewTrack?.id === track.id;
                     const isLoading = loadingPreviewId === track.id;
-return (
+                    const grp = groupByTrackId.get(track.id);
+                    const versionCount = grp?.variants.length ?? 1;
+                    return (
                       <div
                         key={track.id}
                         className={`track-row track-row-touch ${isPlaying ? 'track-row-playing' : ''}`}
@@ -1575,7 +1617,20 @@ return (
                           <div className="track-title">{track.title}</div>
                           <div className="track-artist">
                             {track.artist}
-                            {track.brand ? <span className="brand-chip">{track.brand}</span> : null}
+                            {versionCount > 1 ? (
+                              <span
+                                className="brand-chip"
+                                title={
+                                  grp?.brands.length
+                                    ? `Available versions: ${grp.brands.join(', ')}`
+                                    : `${versionCount} karaoke versions in library`
+                                }
+                              >
+                                {versionCount} versions
+                              </span>
+                            ) : track.brand ? (
+                              <span className="brand-chip">{track.brand}</span>
+                            ) : null}
                           </div>
                         </div>
                         <button

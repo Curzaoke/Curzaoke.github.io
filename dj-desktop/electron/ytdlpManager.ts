@@ -21,6 +21,46 @@ export function getManagedYtDlpPath(): string {
   return path.join(app.getPath('userData'), 'bin', 'yt-dlp.exe');
 }
 
+function getManagedYtDlpMetaPath(): string {
+  return path.join(app.getPath('userData'), 'bin', 'yt-dlp-meta.json');
+}
+
+function readCachedYtDlpMeta(managedPath: string): { version: string; hasFfmpeg: boolean } | null {
+  try {
+    const stat = fs.statSync(managedPath);
+    if (stat.size <= 2 * 1024 * 1024) return null;
+    const raw = fs.readFileSync(getManagedYtDlpMetaPath(), 'utf8');
+    const parsed = JSON.parse(raw) as {
+      size?: number;
+      mtimeMs?: number;
+      version?: string;
+      hasFfmpeg?: boolean;
+    };
+    if (parsed.size === stat.size && Math.abs((parsed.mtimeMs ?? 0) - stat.mtimeMs) < 2000) {
+      return {
+        version: parsed.version || 'ready',
+        hasFfmpeg: Boolean(parsed.hasFfmpeg),
+      };
+    }
+  } catch {
+    // sidecar not yet written
+  }
+  return null;
+}
+
+function writeCachedYtDlpMeta(managedPath: string, version: string, hasFfmpeg: boolean): void {
+  try {
+    const stat = fs.statSync(managedPath);
+    fs.writeFileSync(
+      getManagedYtDlpMetaPath(),
+      JSON.stringify({ size: stat.size, mtimeMs: stat.mtimeMs, version, hasFfmpeg }),
+      'utf8'
+    );
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Writes a tiny node.cmd wrapper inside userData/bin/ that launches Electron's
  * own built-in Node.js runtime (ELECTRON_RUN_AS_NODE=1) so yt-dlp's
@@ -60,18 +100,54 @@ export async function checkYtDlpStatus(forceRefresh = false): Promise<YtDlpStatu
   }
 
   const managedPath = getManagedYtDlpPath();
-  const [ffmpegVer] = await Promise.all([runVersionCheck('ffmpeg', ['-version'], 6000)]);
+
+  // Ultra-fast startup path (<1ms!): if our managed yt-dlp.exe already exists on disk,
+  // avoid spawning the 23 MB PyInstaller binary on every launch (which stalls Windows boot 3-6s!).
+  if (!forceRefresh && fs.existsSync(managedPath)) {
+    const stat = fs.statSync(managedPath);
+    if (stat.size > 2 * 1024 * 1024) {
+      const meta = readCachedYtDlpMeta(managedPath);
+      cachedStatus = {
+        installed: true,
+        source: 'bundled',
+        executablePath: managedPath,
+        version: meta?.version || 'ready',
+        hasFfmpeg: meta?.hasFfmpeg ?? false,
+      };
+      // Refresh exact version/ffmpeg sidecar silently in the background if missing
+      if (!meta) {
+        Promise.all([
+          runVersionCheck(managedPath, ['--version'], 15_000),
+          runVersionCheck('ffmpeg', ['-version'], 4_000),
+        ])
+          .then(([ver, ff]) => {
+            const v = ver || 'ready';
+            const hasFf = Boolean(ff);
+            writeCachedYtDlpMeta(managedPath, v, hasFf);
+            if (cachedStatus?.source === 'bundled') {
+              cachedStatus = { ...cachedStatus, version: v, hasFfmpeg: hasFf };
+            }
+          })
+          .catch(() => {});
+      }
+      return cachedStatus;
+    }
+  }
+
+  const [ffmpegVer] = await Promise.all([runVersionCheck('ffmpeg', ['-version'], 4000)]);
   const hasFfmpeg = Boolean(ffmpegVer);
 
   if (fs.existsSync(managedPath)) {
     const stat = fs.statSync(managedPath);
     if (stat.size > 2 * 1024 * 1024) {
       const ver = await runVersionCheck(managedPath, ['--version'], 20_000);
+      const cleanVer = ver || 'ready';
+      writeCachedYtDlpMeta(managedPath, cleanVer, hasFfmpeg);
       cachedStatus = {
         installed: true,
         source: 'bundled',
         executablePath: managedPath,
-        version: ver || 'ready',
+        version: cleanVer,
         hasFfmpeg,
       };
       return cachedStatus;

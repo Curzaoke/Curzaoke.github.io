@@ -18,7 +18,9 @@ import {
 } from 'lucide-react';
 import {
   cleanYouTubeKaraokeTitle,
+  groupDuplicateTracks,
   normalizeForSearch,
+  type GroupedTrack,
   type LocalTrack,
   type YouTubeSearchResult,
 } from '@karaoke-desk/shared';
@@ -77,20 +79,24 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
     setLoadingPreviewId(null);
   };
 
+  const groupedTracks = useMemo(() => groupDuplicateTracks(tracks), [tracks]);
+
   const localMatches = useMemo(() => {
     const q = normalizeForSearch(query);
-    if (q.length < 2) return [];
+    if (q.length < 2) return [] as GroupedTrack<LocalTrack>[];
     const tokens = q.split(' ').filter(Boolean);
-    const out: LocalTrack[] = [];
-    for (const t of tracks) {
-      const hay = normalizeForSearch(`${t.artist} ${t.title} ${t.brand}`);
+    const out: GroupedTrack<LocalTrack>[] = [];
+    for (const g of groupedTracks) {
+      const hay = normalizeForSearch(
+        `${g.primary.artist} ${g.primary.title} ${g.brands.join(' ')}`
+      );
       if (tokens.every((tok) => hay.includes(tok))) {
-        out.push(t);
+        out.push(g);
         if (out.length >= 12) break;
       }
     }
     return out;
-  }, [tracks, query]);
+  }, [groupedTracks, query]);
 
   const handleSearchYouTube = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,44 +230,56 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
             </span>
           </div>
           <div className="library-table">
-            {localMatches.map((track) => (
-              <div key={track.id} className="library-row">
-                <div className="library-main">
-                  <div className="library-title">{track.title}</div>
-                  <div className="library-sub">
-                    <span>{track.artist}</span>
-                    {track.brand ? <span className="brand-chip">{track.brand}</span> : null}
-                    <span className="pill pill-muted">{track.format.toUpperCase()}</span>
+            {localMatches.map((grp) => {
+              const track = grp.primary;
+              return (
+                <div key={grp.key} className="library-row">
+                  <div className="library-main">
+                    <div className="library-title">{track.title}</div>
+                    <div className="library-sub">
+                      <span>{track.artist}</span>
+                      {grp.variants.length > 1 ? (
+                        <span
+                          className="brand-chip"
+                          title={grp.brands.join(', ') || `${grp.variants.length} copies`}
+                        >
+                          {grp.variants.length} versions
+                        </span>
+                      ) : track.brand ? (
+                        <span className="brand-chip">{track.brand}</span>
+                      ) : null}
+                      <span className="pill pill-muted">{track.format.toUpperCase()}</span>
+                    </div>
+                  </div>
+                  <div className="btn-row">
+                    <div
+                      className="drag-pill"
+                      draggable
+                      onDragStart={(e) => {
+                        e.preventDefault();
+                        window.karaokeApi.startDragVdjTrack({
+                          id: track.id,
+                          singerName: walkupSinger.trim() || 'DJ Pick',
+                          artist: track.artist,
+                          songTitle: track.title,
+                          filePath: track.filePath,
+                        });
+                      }}
+                      title="Drag straight into VirtualDJ!"
+                    >
+                      <GripVertical size={13} /> Drag to VDJ
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={() => onAddLocalToQueue(track, walkupSinger.trim() || 'Walk-Up Singer')}
+                    >
+                      <Send size={12} /> Queue
+                    </button>
                   </div>
                 </div>
-                <div className="btn-row">
-                  <div
-                    className="drag-pill"
-                    draggable
-                    onDragStart={(e) => {
-                      e.preventDefault();
-                      window.karaokeApi.startDragVdjTrack({
-                        id: track.id,
-                        singerName: walkupSinger.trim() || 'DJ Pick',
-                        artist: track.artist,
-                        songTitle: track.title,
-                        filePath: track.filePath,
-                      });
-                    }}
-                    title="Drag straight into VirtualDJ!"
-                  >
-                    <GripVertical size={13} /> Drag to VDJ
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => onAddLocalToQueue(track, walkupSinger.trim() || 'Walk-Up Singer')}
-                  >
-                    <Send size={12} /> Queue
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}
