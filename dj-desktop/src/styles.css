@@ -675,6 +675,64 @@ code,
   cursor: grabbing;
 }
 
+.vdj-stage-bar {
+  background: linear-gradient(155deg, rgba(16, 26, 56, 0.92), rgba(9, 14, 32, 0.95));
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.vdj-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vdj-stage-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+}
+
+.vdj-stage-text-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vdj-stage-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vdj-mini-select {
+  background: rgba(5, 8, 20, 0.85);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 3px 7px;
+  font-size: 0.72rem;
+}
+
+.vdj-mini-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
 .empty-card {
   background: var(--surface);
   border: 1px dashed rgba(229, 193, 88, 0.24);

@@ -10,7 +10,6 @@ import {
   ListMusic,
   Send,
   RefreshCw,
-  MonitorPlay,
   BellRing,
   Zap,
   UserX,
@@ -19,6 +18,11 @@ import {
   Timer,
   Ban,
   Moon,
+  Tv,
+  QrCode,
+  Type,
+  Disc3,
+  Radio,
 } from 'lucide-react';
 import type { BlockedGuestDoc } from '@karaoke-desk/shared';
 import type { ResolvedRequest } from '../types';
@@ -27,6 +31,13 @@ interface QueuePageProps {
   activeQueue: ResolvedRequest[];
   historyRequests: ResolvedRequest[];
   blockedGuests: BlockedGuestDoc[];
+  vdjLiveConnected: boolean;
+  vdjAutoCallEnabled: boolean;
+  vdjQrVisible: boolean;
+  onToggleVdjAutoCall: () => Promise<void>;
+  onToggleVdjQr: () => Promise<void>;
+  onToggleVdjVideo: () => Promise<void>;
+  onLoadToVdjDeck: (req: ResolvedRequest, deck: 1 | 2) => Promise<void>;
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
   onNotifyUpNext: (req: ResolvedRequest) => Promise<void>;
   onCallSinger: (req: ResolvedRequest) => Promise<void>;
@@ -44,7 +55,6 @@ interface QueuePageProps {
   onOpenSourcing: (req: ResolvedRequest) => void;
   onSyncVdjPlaylist: () => Promise<void>;
   onSendToVdj: (req: ResolvedRequest) => Promise<void>;
-  onLaunchSimulator: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -52,6 +62,13 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   activeQueue,
   historyRequests,
   blockedGuests,
+  vdjLiveConnected,
+  vdjAutoCallEnabled,
+  vdjQrVisible,
+  onToggleVdjAutoCall,
+  onToggleVdjQr,
+  onToggleVdjVideo,
+  onLoadToVdjDeck,
   onSetStatus,
   onNotifyUpNext,
   onCallSinger,
@@ -63,12 +80,42 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onOpenSourcing,
   onSyncVdjPlaylist,
   onSendToVdj,
-  onLaunchSimulator,
   onNotify,
 }) => {
   const [viewMode, setViewMode] = useState<'active' | 'history' | 'blocked'>('active');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [vdjTextOpen, setVdjTextOpen] = useState(true);
+  const [vdjText, setVdjText] = useState('');
+  const [vdjFont, setVdjFont] = useState('Impact');
+  const [vdjScroll, setVdjScroll] = useState(false);
+  const [sendingText, setSendingText] = useState(false);
+  const [togglingQr, setTogglingQr] = useState(false);
+
+  const nextWaitingSinger = activeQueue.find((r) => r.status === 'approved');
+
+  const handleFlashText = async (msg: string) => {
+    setSendingText(true);
+    try {
+      await window.karaokeApi.flashVdjVideoText(msg, {
+        font: vdjFont,
+        scroll: vdjScroll,
+      });
+      onNotify(
+        msg.trim()
+          ? `📺 Sent "${msg.trim()}" to VirtualDJ Video Screen!`
+          : '📺 Cleared VirtualDJ Text FX.'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `VDJ Network Control error: ${err.message}`
+          : 'Make sure VirtualDJ Network Control is running.'
+      );
+    } finally {
+      setSendingText(false);
+    }
+  };
 
   const showHistory = viewMode === 'history';
   const activeBlockedCount = blockedGuests.filter((b) => b.active).length;
@@ -158,18 +205,10 @@ export const QueuePage: React.FC<QueuePageProps> = ({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={onLaunchSimulator}
-            title="Test VirtualDJ Karaoke Mode & Video Overlay live without installing VirtualDJ"
-          >
-            <MonitorPlay size={14} /> VirtualDJ Test Simulator
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
             onClick={onSyncVdjPlaylist}
-            title="Writes Documents\VirtualDJ\Playlists\Curzaoke Live Queue.m3u with singer names"
+            title="Syncs Curzaoke Live Queue.m3u with singer names"
           >
-            <RefreshCw size={14} /> Sync VDJ Queue
+            <RefreshCw size={14} /> Sync Queue
           </button>
           <div className="segmented">
             <button
@@ -195,6 +234,155 @@ export const QueuePage: React.FC<QueuePageProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="vdj-stage-bar">
+        <div className="vdj-stage-top">
+          <span className="vdj-stage-status">
+            <span className={`status-dot ${vdjLiveConnected ? 'online' : ''}`} />
+            <strong>VirtualDJ</strong>
+            <span className="muted-xs">{vdjLiveConnected ? 'Connected' : 'Standby'}</span>
+          </span>
+          <div className="btn-row wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className={`btn btn-xs ${vdjQrVisible ? 'btn-danger' : 'btn-primary'}`}
+              disabled={togglingQr}
+              onClick={async () => {
+                setTogglingQr(true);
+                try {
+                  await onToggleVdjQr();
+                } finally {
+                  setTogglingQr(false);
+                }
+              }}
+              title="Toggle your Curzaoke QR Code directly on VirtualDJ's Video Screen"
+            >
+              <QrCode size={12} /> {togglingQr ? '…' : vdjQrVisible ? 'Hide QR' : 'QR on VDJ'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={onToggleVdjVideo}
+              title="Activate / Toggle VirtualDJ Master Video output"
+            >
+              <Tv size={12} /> Video ON/OFF
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${vdjAutoCallEnabled ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={onToggleVdjAutoCall}
+              title="Auto-Call Singer when you load their song onto Deck A or B in VirtualDJ"
+            >
+              <Radio size={12} /> Auto-Call {vdjAutoCallEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${vdjTextOpen ? 'btn-secondary' : 'btn-ghost'}`}
+              onClick={() => setVdjTextOpen((v) => !v)}
+              title="Show or hide Live VDJ Screen Text Box"
+            >
+              <Type size={12} /> Text FX
+            </button>
+          </div>
+        </div>
+
+        {vdjTextOpen ? (
+          <div className="vdj-stage-text-panel">
+            <div className="inline-form" style={{ gap: 6 }}>
+              <input
+                type="text"
+                value={vdjText}
+                onChange={(e) => setVdjText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && vdjText.trim() && !sendingText) {
+                    e.preventDefault();
+                    handleFlashText(vdjText.trim());
+                  }
+                }}
+                placeholder="Live message for VDJ TV screen (e.g. Up Next: Brad!)…"
+                maxLength={100}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                disabled={sendingText || !vdjText.trim()}
+                onClick={() => handleFlashText(vdjText.trim())}
+              >
+                Send
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={sendingText}
+                onClick={() => {
+                  setVdjText('');
+                  handleFlashText('');
+                }}
+              >
+                Clear
+              </button>
+            </div>
+            <div className="vdj-stage-presets">
+              {nextWaitingSinger ? (
+                <button
+                  type="button"
+                  className="chip-btn"
+                  disabled={sendingText}
+                  onClick={() => {
+                    const m = `UP NEXT: ${nextWaitingSinger.singerName} — ${nextWaitingSinger.songTitle}`;
+                    setVdjText(m);
+                    handleFlashText(m);
+                  }}
+                >
+                  🎤 Up Next: {nextWaitingSinger.singerName}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="chip-btn"
+                disabled={sendingText}
+                onClick={() => {
+                  const m = 'SCAN THE QR CODE TO REQUEST A SONG!';
+                  setVdjText(m);
+                  handleFlashText(m);
+                }}
+              >
+                📱 Scan QR
+              </button>
+              <button
+                type="button"
+                className="chip-btn"
+                disabled={sendingText}
+                onClick={() => {
+                  const m = 'LAST ORDERS FOR KARAOKE REQUESTS!';
+                  setVdjText(m);
+                  handleFlashText(m);
+                }}
+              >
+                ⏰ Last Orders
+              </button>
+              <select
+                value={vdjFont}
+                onChange={(e) => setVdjFont(e.target.value)}
+                aria-label="VDJ Text Font"
+                className="vdj-mini-select"
+              >
+                <option value="Impact">Impact</option>
+                <option value="Arial Black">Arial Black</option>
+                <option value="Segoe UI">Segoe UI</option>
+              </select>
+              <label className="vdj-mini-check">
+                <input
+                  type="checkbox"
+                  checked={vdjScroll}
+                  onChange={(e) => setVdjScroll(e.target.checked)}
+                />
+                <span>Scroll</span>
+              </label>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {viewMode === 'blocked' ? (
@@ -418,14 +606,32 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                         <GripVertical size={14} /> Drag to VDJ
                       </div>
                       {!showHistory ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs"
-                          onClick={() => onSendToVdj(req)}
-                          title="Send straight to VirtualDJ via Network Control plugin"
-                        >
-                          <Send size={12} /> Send to VDJ
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs"
+                            onClick={() => onSendToVdj(req)}
+                            title="Add song + singer name directly into VirtualDJ's Karaoke queue"
+                          >
+                            <Send size={12} /> Send to Karaoke
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => onLoadToVdjDeck(req, 1)}
+                            title="Load directly onto VirtualDJ Deck A (and auto-call singer if Auto-Call is ON)"
+                          >
+                            <Disc3 size={12} /> Deck A
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => onLoadToVdjDeck(req, 2)}
+                            title="Load directly onto VirtualDJ Deck B (and auto-call singer if Auto-Call is ON)"
+                          >
+                            <Disc3 size={12} /> Deck B
+                          </button>
+                        </>
                       ) : null}
                     </>
                   ) : (

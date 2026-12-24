@@ -54,15 +54,17 @@ import {
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
 import {
-  executeVirtualDjScript,
   exportVirtualDjQrOverlays,
   flashVirtualDjTextBanner,
   getDefaultVirtualDjDir,
   getVirtualDjDecksState,
   installVirtualDjFolderPack,
+  loadTrackToVirtualDjDeck,
+  sendTrackToVirtualDjKaraoke,
   setVirtualDjQrLogo,
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
+  toggleVirtualDjMasterVideo,
   type VdjOverlayTheme,
   type VdjQueueTrack,
 } from './virtualDj';
@@ -407,20 +409,20 @@ function positionDrawerAnchoredToPill(): void {
     const workCenterX = work.x + work.width / 2;
     // Connect the drawer FLUSH directly against the glossy Curzaoke pick emblem!
     if (pillCenterX >= workCenterX) {
-      x = pillBounds.x - drawerWidth + 4;
+      x = pillBounds.x - drawerWidth + 24;
       if (x < work.x + 6) {
         x = work.x + work.width - drawerWidth - 6;
-        y = pillBounds.y + pillBounds.height - 2;
+        y = pillBounds.y + pillBounds.height - 16;
       } else {
-        y = pillBounds.y + 6;
+        y = pillBounds.y + 18;
       }
     } else {
-      x = pillBounds.x + pillBounds.width - 4;
+      x = pillBounds.x + pillBounds.width - 24;
       if (x + drawerWidth > work.x + work.width - 6) {
         x = work.x + 6;
-        y = pillBounds.y + pillBounds.height - 2;
+        y = pillBounds.y + pillBounds.height - 16;
       } else {
-        y = pillBounds.y + 6;
+        y = pillBounds.y + 18;
       }
     }
   }
@@ -459,7 +461,7 @@ function renderDockPillHtml(): string {
   body {
     display: grid;
     place-items: center;
-    padding: 8px;
+    padding: 24px;
   }
   .pick-stage {
     position: relative;
@@ -751,27 +753,22 @@ async function ensureDockPillWindow(): Promise<void> {
   await warmBrandAssetCache();
   const primary = screen.getPrimaryDisplay();
   const work = primary.workArea;
-  const initialSize = 104;
+  const initialSize = 148;
 
-  // IMPORTANT: Match splashWindow & dockToastWindow exact Windows composition flags —
-  // NEVER pass thickFrame:false, roundedCorners:false, or type:'toolbar' on Windows 10/11
-  // with transparent:true, as that triggers DWM's classic 20px caption bar fallback!
+  // IMPORTANT: Match splashWindow exact Windows composition flags AND keep width >= 140px
+  // (Windows 10 SM_CXMINTRACK = 136px — narrower transparent frameless windows trigger DWM's
+  // classic white titlebar strip!). Transparent 24px padding keeps the pick visually ~100px.
   dockPillWindow = new BrowserWindow({
     width: initialSize,
     height: initialSize,
-    x: work.x + work.width - initialSize - 16,
-    y: work.y + 18,
-    title: '',
+    x: work.x + work.width - initialSize + 6,
+    y: work.y + 6,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
-    skipTaskbar: true,
     resizable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    focusable: false,
-    hasShadow: false,
+    skipTaskbar: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -781,7 +778,8 @@ async function ensureDockPillWindow(): Promise<void> {
     },
   });
   dockPillWindow.webContents.on('page-title-updated', (e) => e.preventDefault());
-  dockPillWindow.setAlwaysOnTop(true, 'screen-saver');
+  dockPillWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  dockPillWindow.setVisibleOnAllWorkspaces(true);
 
   dockPillWindow.on('moved', () => {
     if (vdjDockActive && vdjDrawerOpen) {
@@ -1285,11 +1283,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle('vdj:sendTrack', async (_e, item: VdjQueueTrack) => {
     const settings = loadSettings();
     const mediaPath = resolveDraggableMediaPath(item.filePath) || path.resolve(item.filePath);
-    const safePath = mediaPath.replace(/"/g, '').trim();
-    const safeSinger = (item.singerName || 'Guest').replace(/["'\r\n]/g, ' ').trim();
-    // Send directly to VirtualDJ's live Karaoke Queue with Singer Name (zero disk write / zero OneDrive EPERM!)
-    const script = `karaoke_add "${safePath}" & browser_window karaoke & browser_scroll bottom & browsed_song "singer" "${safeSinger}"`;
-    return executeVirtualDjScript(settings.vdjNetworkUrl, script);
+    return sendTrackToVirtualDjKaraoke(settings.vdjNetworkUrl, mediaPath, item.singerName);
+  });
+
+  ipcMain.handle('vdj:loadDeck', async (_e, payload: { deck: 1 | 2; filePath: string }) => {
+    const settings = loadSettings();
+    const mediaPath = resolveDraggableMediaPath(payload.filePath) || path.resolve(payload.filePath);
+    return loadTrackToVirtualDjDeck(settings.vdjNetworkUrl, payload.deck, mediaPath);
+  });
+
+  ipcMain.handle('vdj:toggleVideo', async (_e, mode?: 'toggle' | 'on' | 'off') => {
+    const settings = loadSettings();
+    return toggleVirtualDjMasterVideo(settings.vdjNetworkUrl, mode || 'toggle');
   });
 
   ipcMain.handle('vdj:getDefaultDir', () => getDefaultVirtualDjDir());
@@ -1514,7 +1519,8 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on('dock:resizePill', (_e, nextSize: number, corner: string) => {
     if (!dockPillWindow || dockPillWindow.isDestroyed()) return;
-    const clamped = Math.max(68, Math.min(220, Math.round(nextSize)));
+    // Keep >= 140px so Windows 10 DWM never falls back to a non-client caption strip
+    const clamped = Math.max(140, Math.min(240, Math.round(nextSize)));
     const cur = dockPillWindow.getBounds();
     if (clamped === cur.width) return;
     const diff = clamped - cur.width;

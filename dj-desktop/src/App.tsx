@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Inbox,
   ListMusic,
@@ -81,6 +82,7 @@ export const App: React.FC = () => {
   const [downloadingReqId, setDownloadingReqId] = useState<string | null>(null);
   const [vdjDockActive, setVdjDockActive] = useState(false);
   const [vdjLiveConnected, setVdjLiveConnected] = useState(false);
+  const [vdjQrVisible, setVdjQrVisible] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const prevVdjDeckPathsRef = useRef<{ 1: string; 2: string } | null>(null);
   const autoCalledIdsRef = useRef<Set<string>>(new Set());
@@ -410,9 +412,9 @@ export const App: React.FC = () => {
       else if (pendingRequests.length === 2) targetHeight = 610;
       else targetHeight = 760;
     } else if (nav === 'queue') {
-      if (activeQueue.length === 0) targetHeight = 380;
-      else if (activeQueue.length <= 2) targetHeight = 490;
-      else targetHeight = 740;
+      if (activeQueue.length === 0) targetHeight = 470;
+      else if (activeQueue.length <= 2) targetHeight = 620;
+      else targetHeight = 760;
     } else if (nav === 'search') {
       targetHeight = 680;
     } else {
@@ -445,11 +447,11 @@ export const App: React.FC = () => {
         songTitle: req.songTitle,
         filePath: req.localFilePath,
       });
-      notify(`Sent "${req.songTitle}" (${req.singerName}) straight to VirtualDJ!`);
+      notify(`🎤 Sent "${req.songTitle}" (${req.singerName}) straight to VirtualDJ Karaoke Queue!`);
     } catch (err) {
       notify(
         err instanceof Error
-          ? `${err.message} — or drag the green "Drag to VDJ Karaoke" pill straight into VirtualDJ!`
+          ? `${err.message} — or drag the green "Drag to VDJ" pill straight onto a deck!`
           : 'Could not reach VirtualDJ Network Control.'
       );
     }
@@ -852,6 +854,84 @@ export const App: React.FC = () => {
     notify(`Marked ${req.singerName} as Missed Stage (they can re-request from their phone).`);
   };
 
+  const handleLoadToVdjDeck = async (req: ResolvedRequest, deck: 1 | 2) => {
+    if (!req.localFilePath) {
+      notify('Source or link a local karaoke file first.');
+      return;
+    }
+    try {
+      await window.karaokeApi.loadTrackToVdjDeck({ deck, filePath: req.localFilePath });
+      const deckLetter = deck === 1 ? 'A' : 'B';
+      if (settings?.vdjAutoCallEnabled !== false && req.status === 'approved') {
+        autoCalledIdsRef.current.add(req.id);
+        await handleCallSinger(req).catch(() => {});
+        const nextUp = activeQueue.find(
+          (r) =>
+            r.status === 'approved' &&
+            r.id !== req.id &&
+            !autoCalledIdsRef.current.has(r.id) &&
+            !r.djNote?.startsWith('UP_NEXT::')
+        );
+        if (nextUp) {
+          await handleNotifyUpNext(nextUp).catch(() => {});
+        }
+        notify(`💿 Loaded "${req.songTitle}" on Deck ${deckLetter} & buzzed ${req.singerName}!`);
+      } else {
+        notify(`💿 Loaded "${req.songTitle}" directly onto VirtualDJ Deck ${deckLetter}!`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not load deck in VirtualDJ.');
+    }
+  };
+
+  const handleToggleVdjVideo = async () => {
+    try {
+      await window.karaokeApi.toggleVdjMasterVideo('toggle');
+      notify('📺 Toggled VirtualDJ Master Video output!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'VirtualDJ Network Control not connected.');
+    }
+  };
+
+  const handleQuickToggleVdjQr = async () => {
+    if (!settings) return;
+    try {
+      const nextEnabled = !vdjQrVisible;
+      if (!nextEnabled) {
+        await window.karaokeApi.setVdjQrLogo({ enabled: false });
+        setVdjQrVisible(false);
+        notify('📱 QR Code hidden on VirtualDJ Video Screen.');
+        return;
+      }
+      const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
+        .trim()
+        .replace(/\/+$/, '');
+      const params = new URLSearchParams();
+      if (settings.gigId && settings.gigId !== 'main') params.set('gig', settings.gigId);
+      if (settings.includePinInQr && gig?.pinRequired && currentPin) params.set('pin', currentPin);
+      const qs = params.toString();
+      const targetUrl = qs ? `${baseGuestUrl}?${qs}` : baseGuestUrl;
+      const qrDataUrl = await QRCode.toDataURL(targetUrl, {
+        width: 480,
+        margin: 2,
+        color: { dark: '#050814', light: '#ffffff' },
+      });
+      await window.karaokeApi.setVdjQrLogo({
+        enabled: true,
+        djName: settings.djName,
+        guestUrlDisplay: baseGuestUrl,
+        qrDataUrl,
+        pin: currentPin,
+        pinRequired: Boolean(gig?.pinRequired),
+        upNext: upNextLabel,
+      });
+      setVdjQrVisible(true);
+      notify('📱 Curzaoke QR Code turned ON in VirtualDJ Video Screen!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not toggle VirtualDJ QR overlay.');
+    }
+  };
+
   // Keep activeQueueRef fresh for the VirtualDJ Deck Watcher without restarting its interval
   useEffect(() => {
     activeQueueRef.current = activeQueue;
@@ -910,7 +990,7 @@ export const App: React.FC = () => {
 
         if (settings.vdjAutoCallEnabled === false) return;
 
-        const changedDecks: Array<{ deck: 1 | 2; filePath: string; singer: string }> = [];
+        const changedDecks: Array<{ deck: 1 | 2; filePath: string; singer: string; title: string }> = [];
         if (curr[1] && curr[1] !== prev[1]) changedDecks.push(d1);
         if (curr[2] && curr[2] !== prev[2]) changedDecks.push(d2);
 
@@ -919,13 +999,21 @@ export const App: React.FC = () => {
         const queueSnapshot = activeQueueRef.current;
 
         for (const deckInfo of changedDecks) {
-          const candidates = queueSnapshot.filter(
-            (r) =>
-              r.status === 'approved' &&
-              !autoCalledIdsRef.current.has(r.id) &&
-              r.localFilePath &&
-              pathsMatch(r.localFilePath, deckInfo.filePath)
-          );
+          const deckNormTitle = normalizeForSearch(deckInfo.title || '');
+          const candidates = queueSnapshot.filter((r) => {
+            if (r.status !== 'approved' || autoCalledIdsRef.current.has(r.id)) return false;
+            if (r.localFilePath && pathsMatch(r.localFilePath, deckInfo.filePath)) return true;
+            if (deckNormTitle && deckNormTitle.length >= 3) {
+              const reqNormTitle = normalizeForSearch(r.songTitle);
+              if (
+                reqNormTitle &&
+                (deckNormTitle === reqNormTitle || deckNormTitle.includes(reqNormTitle))
+              ) {
+                return true;
+              }
+            }
+            return false;
+          });
           if (candidates.length === 0) continue;
 
           // If two singers queued the same song, prefer the one whose name matches VirtualDJ's singer tag
@@ -1064,7 +1152,8 @@ export const App: React.FC = () => {
         <div className="titlebar-drag">
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
-            {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}
+            {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.1.0</span>
           </span>
           {!vdjDockActive ? (
             <>
@@ -1431,6 +1520,15 @@ export const App: React.FC = () => {
               activeQueue={activeQueue}
               historyRequests={historyRequests}
               blockedGuests={blockedGuests}
+              vdjLiveConnected={vdjLiveConnected}
+              vdjAutoCallEnabled={settings.vdjAutoCallEnabled !== false}
+              vdjQrVisible={vdjQrVisible}
+              onToggleVdjAutoCall={() =>
+                handleSaveSettings({ vdjAutoCallEnabled: settings.vdjAutoCallEnabled === false })
+              }
+              onToggleVdjQr={handleQuickToggleVdjQr}
+              onToggleVdjVideo={handleToggleVdjVideo}
+              onLoadToVdjDeck={handleLoadToVdjDeck}
               onSetStatus={(req, status) => mutateRequest(req, { status }).then(() => {})}
               onNotifyUpNext={handleNotifyUpNext}
               onCallSinger={handleCallSinger}
@@ -1442,7 +1540,6 @@ export const App: React.FC = () => {
               onOpenSourcing={(req) => setSourcingRequestId(req.id)}
               onSyncVdjPlaylist={handleSyncVdjPlaylist}
               onSendToVdj={handleSendToVdj}
-              onLaunchSimulator={handleLaunchVdjSimulator}
               onNotify={notify}
             />
           ) : null}

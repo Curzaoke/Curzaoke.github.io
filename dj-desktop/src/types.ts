@@ -33,6 +33,7 @@ export interface VdjDeckSnapshot {
   deck: 1 | 2;
   filePath: string;
   singer: string;
+  title: string;
 }
 
 export interface VdjDecksState {
@@ -169,6 +170,13 @@ export interface KaraokeDesktopApi {
   syncVdjPlaylist: (queue: VdjQueueTrack[]) => Promise<{ playlistPath: string; count: number }>;
   testVdjConnection: (customUrl?: string) => Promise<{ ok: boolean; version: string }>;
   sendTrackToVdj: (item: VdjQueueTrack) => Promise<{ ok: boolean; responseText: string }>;
+  loadTrackToVdjDeck: (payload: {
+    deck: 1 | 2;
+    filePath: string;
+  }) => Promise<{ ok: boolean; responseText: string }>;
+  toggleVdjMasterVideo: (
+    mode?: 'toggle' | 'on' | 'off'
+  ) => Promise<{ ok: boolean; responseText: string }>;
   getDefaultVdjDir: () => Promise<string>;
   exportVdjQrOverlays: (payload: {
     djName: string;

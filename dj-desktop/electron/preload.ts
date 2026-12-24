@@ -92,6 +92,13 @@ export interface KaraokeDesktopApi {
   syncVdjPlaylist: (queue: VdjQueueTrack[]) => Promise<{ playlistPath: string; count: number }>;
   testVdjConnection: (customUrl?: string) => Promise<{ ok: boolean; version: string }>;
   sendTrackToVdj: (item: VdjQueueTrack) => Promise<{ ok: boolean; responseText: string }>;
+  loadTrackToVdjDeck: (payload: {
+    deck: 1 | 2;
+    filePath: string;
+  }) => Promise<{ ok: boolean; responseText: string }>;
+  toggleVdjMasterVideo: (
+    mode?: 'toggle' | 'on' | 'off'
+  ) => Promise<{ ok: boolean; responseText: string }>;
   getDefaultVdjDir: () => Promise<string>;
   exportVdjQrOverlays: (payload: {
     djName: string;
@@ -223,6 +230,8 @@ const api: KaraokeDesktopApi = {
   syncVdjPlaylist: (queue) => ipcRenderer.invoke('vdj:syncPlaylist', queue),
   testVdjConnection: (customUrl) => ipcRenderer.invoke('vdj:testConnection', customUrl),
   sendTrackToVdj: (item) => ipcRenderer.invoke('vdj:sendTrack', item),
+  loadTrackToVdjDeck: (payload) => ipcRenderer.invoke('vdj:loadDeck', payload),
+  toggleVdjMasterVideo: (mode) => ipcRenderer.invoke('vdj:toggleVideo', mode),
   getDefaultVdjDir: () => ipcRenderer.invoke('vdj:getDefaultDir'),
   exportVdjQrOverlays: (payload) => ipcRenderer.invoke('vdj:exportQrOverlays', payload),
   flashVdjVideoText: (message, options) =>

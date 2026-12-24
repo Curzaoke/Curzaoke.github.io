@@ -192,6 +192,7 @@ export interface VdjDeckSnapshot {
   deck: 1 | 2;
   filePath: string;
   singer: string;
+  title: string;
 }
 
 export interface VdjDecksState {
@@ -205,17 +206,19 @@ export async function getVirtualDjDecksState(networkUrl: string): Promise<VdjDec
     return {
       connected: false,
       decks: [
-        { deck: 1, filePath: '', singer: '' },
-        { deck: 2, filePath: '', singer: '' },
+        { deck: 1, filePath: '', singer: '', title: '' },
+        { deck: 2, filePath: '', singer: '', title: '' },
       ],
     };
   }
   try {
-    const [d1Path, d1Singer, d2Path, d2Singer] = await Promise.all([
+    const [d1Path, d1Singer, d1Title, d2Path, d2Singer, d2Title] = await Promise.all([
       queryVirtualDjScript(base, 'deck 1 get_filepath', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 1 get_loaded_song "singer"', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 1 get_loaded_song "title"', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 2 get_filepath', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 2 get_loaded_song "singer"', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 2 get_loaded_song "title"', 1200).catch(() => ''),
     ]);
     // Verify connection explicitly if both decks are empty
     if (!d1Path && !d2Path) {
@@ -224,19 +227,73 @@ export async function getVirtualDjDecksState(networkUrl: string): Promise<VdjDec
     return {
       connected: true,
       decks: [
-        { deck: 1, filePath: d1Path, singer: d1Singer },
-        { deck: 2, filePath: d2Path, singer: d2Singer },
+        { deck: 1, filePath: d1Path, singer: d1Singer, title: d1Title },
+        { deck: 2, filePath: d2Path, singer: d2Singer, title: d2Title },
       ],
     };
   } catch {
     return {
       connected: false,
       decks: [
-        { deck: 1, filePath: '', singer: '' },
-        { deck: 2, filePath: '', singer: '' },
+        { deck: 1, filePath: '', singer: '', title: '' },
+        { deck: 2, filePath: '', singer: '', title: '' },
       ],
     };
   }
+}
+
+async function runVdjBestEffort(networkUrl: string, scripts: string[]): Promise<{ ok: boolean; responseText: string }> {
+  let lastRes = { ok: true, responseText: '' };
+  let anySucceeded = false;
+  let lastErr: unknown = null;
+  for (const script of scripts) {
+    try {
+      lastRes = await executeVirtualDjScript(networkUrl, script);
+      anySucceeded = true;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!anySucceeded && lastErr) {
+    throw lastErr;
+  }
+  return lastRes;
+}
+
+export async function sendTrackToVirtualDjKaraoke(
+  networkUrl: string,
+  filePath: string,
+  singerName: string
+): Promise<{ ok: boolean; responseText: string }> {
+  const safePath = filePath.replace(/"/g, '').trim();
+  const safeSinger = (singerName || 'Guest').replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Step 1: Add the actual media file directly to VirtualDJ's Karaoke queue
+  const res = await executeVirtualDjScript(networkUrl, `karaoke_add "${safePath}"`);
+  // Step 2: Give VirtualDJ a brief tick to append the row, then tag the Singer Name cleanly
+  await new Promise((r) => setTimeout(r, 140));
+  await runVdjBestEffort(networkUrl, [
+    'browser_window karaoke',
+    'browser_scroll bottom',
+    `browsed_song "singer" "${safeSinger}"`,
+  ]).catch(() => {});
+  return res;
+}
+
+export async function loadTrackToVirtualDjDeck(
+  networkUrl: string,
+  deck: 1 | 2,
+  filePath: string
+): Promise<{ ok: boolean; responseText: string }> {
+  const safePath = filePath.replace(/"/g, '').trim();
+  return executeVirtualDjScript(networkUrl, `deck ${deck} load "${safePath}"`);
+}
+
+export async function toggleVirtualDjMasterVideo(
+  networkUrl: string,
+  mode: 'toggle' | 'on' | 'off' = 'toggle'
+): Promise<{ ok: boolean; responseText: string }> {
+  const cmd = mode === 'toggle' ? 'video' : `video ${mode}`;
+  return executeVirtualDjScript(networkUrl, cmd);
 }
 
 export async function flashVirtualDjTextBanner(
@@ -246,15 +303,18 @@ export async function flashVirtualDjTextBanner(
 ): Promise<{ ok: boolean; responseText: string }> {
   const clean = message.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   if (!clean) {
-    return executeVirtualDjScript(
-      networkUrl,
-      'video_fx "text" off & effect_string "text" 2 "" & deck master effect_string "text" 2 ""'
-    );
+    return runVdjBestEffort(networkUrl, [
+      'effect_string "text" 2 ""',
+      'deck master effect_string "text" 2 ""',
+      'video_fx "text" off',
+    ]);
   }
   const cmds: string[] = [
+    'video on',
     'video_fx "text" on',
     `effect_string "text" 2 "${clean}"`,
     `deck master effect_string "text" 2 "${clean}"`,
+    `video_fx_string "text" 2 "${clean}"`,
   ];
   if (options?.font) {
     const safeFont = options.font.replace(/["'\r\n]/g, '').trim();
@@ -268,7 +328,7 @@ export async function flashVirtualDjTextBanner(
     cmds.push(`effect_button "text" 2 ${mode}`);
     cmds.push(`deck master effect_button "text" 2 ${mode}`);
   }
-  return executeVirtualDjScript(networkUrl, cmds.join(' & '));
+  return runVdjBestEffort(networkUrl, cmds);
 }
 
 export async function setVirtualDjQrLogo(
@@ -279,13 +339,13 @@ export async function setVirtualDjQrLogo(
   if (!enabled) {
     return executeVirtualDjScript(networkUrl, 'setting "videoLogo" 0');
   }
-  const cmds: string[] = [];
+  const cmds: string[] = ['video on'];
   if (imagePath) {
     const safePath = imagePath.replace(/"/g, '').trim();
     cmds.push(`setting "videoLogoImage" "${safePath}"`);
   }
   cmds.push('setting "videoLogo" 1');
-  return executeVirtualDjScript(networkUrl, cmds.join(' & '));
+  return runVdjBestEffort(networkUrl, cmds);
 }
 
 async function renderHtmlToPng(html: string, width: number, height: number, outPath: string): Promise<void> {
