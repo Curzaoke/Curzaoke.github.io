@@ -28,12 +28,15 @@ export interface DjSettings {
 }
 
 export type VdjOverlayTheme = 'midnight-gold' | 'neon-sapphire' | 'ruby-stage' | 'minimal-dark';
+export type VdjBannerFont = 'modern-bold' | 'curzaoke-script' | 'clean-sans' | 'classic-serif';
 
 export interface VdjDeckSnapshot {
   deck: 1 | 2;
   filePath: string;
   singer: string;
   title: string;
+  isAudible: boolean;
+  position: number;
 }
 
 export interface VdjDecksState {
@@ -205,6 +208,19 @@ export interface KaraokeDesktopApi {
     tagline?: string;
     upNext?: string;
   }) => Promise<{ ok: boolean; enabled: boolean; cornerPath: string }>;
+  setVdjStageOverlay: (payload: {
+    showQr: boolean;
+    bannerText: string;
+    theme?: VdjOverlayTheme;
+    fontStyle?: VdjBannerFont;
+    djName?: string;
+    guestUrlDisplay?: string;
+    qrDataUrl?: string;
+    pin?: string;
+    pinRequired?: boolean;
+    headline?: string;
+    tagline?: string;
+  }) => Promise<{ ok: boolean; overlayPath: string; visible: boolean }>;
   getVdjDecksState: () => Promise<VdjDecksState>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
   installVdjFolderPack: () => Promise<{

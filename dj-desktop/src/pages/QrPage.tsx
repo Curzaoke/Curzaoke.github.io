@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { GigPublicDoc } from '@karaoke-desk/shared';
-import type { DjSettings, VdjOverlayTheme } from '../types';
+import type { DjSettings, VdjBannerFont, VdjOverlayTheme } from '../types';
 
 interface QrPageProps {
   settings: DjSettings;
@@ -59,8 +59,7 @@ export const QrPage: React.FC<QrPageProps> = ({
   const [overlayHeadline, setOverlayHeadline] = useState('SCAN TO REQUEST');
   const [overlayTagline, setOverlayTagline] = useState("everybody's a star");
   const [vdjTextBanner, setVdjTextBanner] = useState('');
-  const [vdjTextFont, setVdjTextFont] = useState('Impact');
-  const [vdjTextScroll, setVdjTextScroll] = useState(false);
+  const [vdjTextFont, setVdjTextFont] = useState<VdjBannerFont>('modern-bold');
   const [sendingVdjText, setSendingVdjText] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -209,22 +208,23 @@ export const QrPage: React.FC<QrPageProps> = ({
     setTogglingVdjQr(true);
     try {
       const nextEnabled = !vdjQrVisible;
-      const res = await window.karaokeApi.setVdjQrLogo({
-        enabled: nextEnabled,
+      const res = await window.karaokeApi.setVdjStageOverlay({
+        showQr: nextEnabled,
+        bannerText: vdjTextBanner.trim(),
         djName: settings.djName,
         guestUrlDisplay: baseGuestUrl,
         qrDataUrl,
         pin: activePin,
         pinRequired: Boolean(gig?.pinRequired),
         theme: overlayTheme,
+        fontStyle: vdjTextFont,
         headline: overlayHeadline,
         tagline: overlayTagline,
-        upNext: upNextLabel,
       });
-      setVdjQrVisible(res.enabled);
-      if (res.cornerPath) setLastVdjQrPath(res.cornerPath);
+      setVdjQrVisible(nextEnabled);
+      if (res.overlayPath) setLastVdjQrPath(res.overlayPath);
       onNotify(
-        res.enabled
+        nextEnabled
           ? 'QR Code turned ON inside VirtualDJ Video Screen!'
           : 'QR Code hidden on VirtualDJ Video Screen.'
       );
@@ -464,30 +464,25 @@ export const QrPage: React.FC<QrPageProps> = ({
                     type="text"
                     value={vdjTextBanner}
                     onChange={(e) => setVdjTextBanner(e.target.value)}
-                    placeholder="Live VDJ Text FX message (e.g. Up Next: Sarah!)"
+                    placeholder="Bottom-screen banner (e.g. Up Next: Sarah!)"
                     maxLength={100}
                   />
                   <select
                     value={vdjTextFont}
-                    onChange={(e) => setVdjTextFont(e.target.value)}
-                    aria-label="VDJ Text Font"
-                    style={{ maxWidth: 125 }}
+                    onChange={(e) => setVdjTextFont(e.target.value as VdjBannerFont)}
+                    aria-label="VDJ Banner Font"
+                    style={{ maxWidth: 145 }}
                   >
-                    <option value="Impact">Impact</option>
-                    <option value="Arial Black">Arial Black</option>
-                    <option value="Segoe UI">Segoe UI</option>
-                    <option value="Georgia">Georgia</option>
+                    <option value="modern-bold">Modern Bold</option>
+                    <option value="curzaoke-script">Curzaoke Script</option>
+                    <option value="clean-sans">Clean Sans</option>
+                    <option value="classic-serif">Classic Serif</option>
                   </select>
                 </div>
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <label className="checkbox-row" style={{ margin: 0 }}>
-                    <input
-                      type="checkbox"
-                      checked={vdjTextScroll}
-                      onChange={(e) => setVdjTextScroll(e.target.checked)}
-                    />
-                    <span className="muted-xs">Scrolling ticker</span>
-                  </label>
+                  <span className="muted-xs">
+                    Sleek bottom-of-screen lower-third (never covers lyrics!)
+                  </span>
                   <div className="btn-row" style={{ gap: 6 }}>
                     <button
                       type="button"
@@ -496,11 +491,23 @@ export const QrPage: React.FC<QrPageProps> = ({
                       onClick={async () => {
                         setSendingVdjText(true);
                         try {
-                          await window.karaokeApi.flashVdjVideoText(vdjTextBanner.trim(), {
-                            font: vdjTextFont,
-                            scroll: vdjTextScroll,
+                          const res = await window.karaokeApi.setVdjStageOverlay({
+                            showQr: vdjQrVisible,
+                            bannerText: vdjTextBanner.trim(),
+                            theme: overlayTheme,
+                            fontStyle: vdjTextFont,
+                            djName: settings.djName,
+                            guestUrlDisplay: baseGuestUrl,
+                            qrDataUrl,
+                            pin: activePin,
+                            pinRequired: Boolean(gig?.pinRequired),
+                            headline: overlayHeadline,
+                            tagline: overlayTagline,
                           });
-                          onNotify(`Flashed "${vdjTextBanner.trim()}" onto VirtualDJ screen!`);
+                          if (res.overlayPath) setLastVdjQrPath(res.overlayPath);
+                          onNotify(
+                            `📺 Shown "${vdjTextBanner.trim()}" on VirtualDJ bottom banner!`
+                          );
                         } catch (err) {
                           onNotify(
                             err instanceof Error
@@ -521,8 +528,21 @@ export const QrPage: React.FC<QrPageProps> = ({
                       onClick={async () => {
                         setSendingVdjText(true);
                         try {
-                          await window.karaokeApi.flashVdjVideoText('');
-                          onNotify('Cleared VirtualDJ Text Video FX.');
+                          setVdjTextBanner('');
+                          await window.karaokeApi.setVdjStageOverlay({
+                            showQr: vdjQrVisible,
+                            bannerText: '',
+                            theme: overlayTheme,
+                            fontStyle: vdjTextFont,
+                            djName: settings.djName,
+                            guestUrlDisplay: baseGuestUrl,
+                            qrDataUrl,
+                            pin: activePin,
+                            pinRequired: Boolean(gig?.pinRequired),
+                            headline: overlayHeadline,
+                            tagline: overlayTagline,
+                          });
+                          onNotify('Cleared VirtualDJ bottom banner.');
                         } catch {
                           // ignore
                         } finally {

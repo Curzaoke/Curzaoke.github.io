@@ -25,7 +25,7 @@ import {
   Radio,
 } from 'lucide-react';
 import type { BlockedGuestDoc } from '@karaoke-desk/shared';
-import type { ResolvedRequest } from '../types';
+import type { ResolvedRequest, VdjBannerFont, VdjOverlayTheme } from '../types';
 
 interface QueuePageProps {
   activeQueue: ResolvedRequest[];
@@ -34,8 +34,15 @@ interface QueuePageProps {
   vdjLiveConnected: boolean;
   vdjAutoCallEnabled: boolean;
   vdjQrVisible: boolean;
+  vdjBannerText: string;
+  vdjOverlayTheme: VdjOverlayTheme;
+  vdjBannerFont: VdjBannerFont;
   onToggleVdjAutoCall: () => Promise<void>;
   onToggleVdjQr: () => Promise<void>;
+  onSendVdjBanner: (
+    text: string,
+    opts?: { theme?: VdjOverlayTheme; fontStyle?: VdjBannerFont }
+  ) => Promise<void>;
   onToggleVdjVideo: () => Promise<void>;
   onLoadToVdjDeck: (req: ResolvedRequest, deck: 1 | 2) => Promise<void>;
   onSetStatus: (req: ResolvedRequest, status: 'playing' | 'done' | 'approved') => Promise<void>;
@@ -65,8 +72,12 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   vdjLiveConnected,
   vdjAutoCallEnabled,
   vdjQrVisible,
+  vdjBannerText,
+  vdjOverlayTheme,
+  vdjBannerFont,
   onToggleVdjAutoCall,
   onToggleVdjQr,
+  onSendVdjBanner,
   onToggleVdjVideo,
   onLoadToVdjDeck,
   onSetStatus,
@@ -86,32 +97,24 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [vdjTextOpen, setVdjTextOpen] = useState(true);
-  const [vdjText, setVdjText] = useState('');
-  const [vdjFont, setVdjFont] = useState('Impact');
-  const [vdjScroll, setVdjScroll] = useState(false);
+  const [vdjText, setVdjText] = useState(vdjBannerText);
+  const [vdjFont, setVdjFont] = useState<VdjBannerFont>(vdjBannerFont);
+  const [vdjTheme, setVdjTheme] = useState<VdjOverlayTheme>(vdjOverlayTheme);
   const [sendingText, setSendingText] = useState(false);
   const [togglingQr, setTogglingQr] = useState(false);
 
   const nextWaitingSinger = activeQueue.find((r) => r.status === 'approved');
 
-  const handleFlashText = async (msg: string) => {
+  const handleFlashText = async (
+    msg: string,
+    overrideOpts?: { theme?: VdjOverlayTheme; fontStyle?: VdjBannerFont }
+  ) => {
     setSendingText(true);
     try {
-      await window.karaokeApi.flashVdjVideoText(msg, {
-        font: vdjFont,
-        scroll: vdjScroll,
+      await onSendVdjBanner(msg, {
+        theme: overrideOpts?.theme ?? vdjTheme,
+        fontStyle: overrideOpts?.fontStyle ?? vdjFont,
       });
-      onNotify(
-        msg.trim()
-          ? `📺 Sent "${msg.trim()}" to VirtualDJ Video Screen!`
-          : '📺 Cleared VirtualDJ Text FX.'
-      );
-    } catch (err) {
-      onNotify(
-        err instanceof Error
-          ? `VDJ Network Control error: ${err.message}`
-          : 'Make sure VirtualDJ Network Control is running.'
-      );
     } finally {
       setSendingText(false);
     }
@@ -364,22 +367,34 @@ export const QueuePage: React.FC<QueuePageProps> = ({
               </button>
               <select
                 value={vdjFont}
-                onChange={(e) => setVdjFont(e.target.value)}
-                aria-label="VDJ Text Font"
+                onChange={(e) => {
+                  const next = e.target.value as VdjBannerFont;
+                  setVdjFont(next);
+                  if (vdjText.trim()) handleFlashText(vdjText.trim(), { fontStyle: next });
+                }}
+                aria-label="Banner Font Style"
                 className="vdj-mini-select"
               >
-                <option value="Impact">Impact</option>
-                <option value="Arial Black">Arial Black</option>
-                <option value="Segoe UI">Segoe UI</option>
+                <option value="modern-bold">Modern Bold</option>
+                <option value="curzaoke-script">Curzaoke Script</option>
+                <option value="clean-sans">Clean Sans</option>
+                <option value="classic-serif">Classic Serif</option>
               </select>
-              <label className="vdj-mini-check">
-                <input
-                  type="checkbox"
-                  checked={vdjScroll}
-                  onChange={(e) => setVdjScroll(e.target.checked)}
-                />
-                <span>Scroll</span>
-              </label>
+              <select
+                value={vdjTheme}
+                onChange={(e) => {
+                  const next = e.target.value as VdjOverlayTheme;
+                  setVdjTheme(next);
+                  if (vdjText.trim()) handleFlashText(vdjText.trim(), { theme: next });
+                }}
+                aria-label="Banner Theme"
+                className="vdj-mini-select"
+              >
+                <option value="midnight-gold">Midnight Gold</option>
+                <option value="neon-sapphire">Neon Sapphire</option>
+                <option value="ruby-stage">Ruby Stage</option>
+                <option value="minimal-dark">Minimal Dark</option>
+              </select>
             </div>
           </div>
         ) : null}

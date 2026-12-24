@@ -65,6 +65,8 @@ import {
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
   toggleVirtualDjMasterVideo,
+  updateVirtualDjBroadcastOverlay,
+  type VdjBannerFont,
   type VdjOverlayTheme,
   type VdjQueueTrack,
 } from './virtualDj';
@@ -1392,6 +1394,56 @@ function registerIpcHandlers(): void {
       }
       await setVirtualDjQrLogo(settings.vdjNetworkUrl, true, cornerPath || undefined);
       return { ok: true, enabled: true, cornerPath };
+    }
+  );
+
+  // Unified Broadcast Stage Overlay (sleek bottom-of-screen Lower-Third message + optional top-right QR!)
+  ipcMain.handle(
+    'vdj:setStageOverlay',
+    async (
+      _e,
+      payload: {
+        showQr: boolean;
+        bannerText: string;
+        theme?: VdjOverlayTheme;
+        fontStyle?: VdjBannerFont;
+        djName?: string;
+        guestUrlDisplay?: string;
+        qrDataUrl?: string;
+        pin?: string;
+        pinRequired?: boolean;
+        headline?: string;
+        tagline?: string;
+      }
+    ) => {
+      const settings = loadSettings();
+      await warmBrandAssetCache();
+      let logoDataUrl = cachedPickDataUrl;
+      if (!logoDataUrl) {
+        try {
+          const buf = await fs.readFile(getAppIconPath());
+          logoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+        } catch {
+          // optional
+        }
+      }
+      return updateVirtualDjBroadcastOverlay({
+        networkUrl: settings.vdjNetworkUrl,
+        vdjRootDir: settings.vdjDocsDir,
+        showQr: payload.showQr,
+        bannerText: payload.bannerText,
+        theme: payload.theme,
+        fontStyle: payload.fontStyle,
+        djName: payload.djName || settings.djName,
+        guestUrlDisplay: payload.guestUrlDisplay || settings.guestPublicUrl,
+        qrDataUrl: payload.qrDataUrl,
+        pin: payload.pin || '',
+        pinRequired: Boolean(payload.pinRequired),
+        headline: payload.headline,
+        tagline: payload.tagline,
+        logoDataUrl,
+        liarFontDataUrl: cachedLiarFontDataUrl,
+      });
     }
   );
 

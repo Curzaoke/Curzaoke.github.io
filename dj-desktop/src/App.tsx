@@ -31,7 +31,14 @@ import {
   type LocalTrack,
   type SongRequestDoc,
 } from '@karaoke-desk/shared';
-import type { AppUpdateInfo, DjSettings, ResolvedRequest, YtDlpStatus } from './types';
+import type {
+  AppUpdateInfo,
+  DjSettings,
+  ResolvedRequest,
+  VdjBannerFont,
+  VdjOverlayTheme,
+  YtDlpStatus,
+} from './types';
 import { playNewRequestChime } from './lib/sound';
 import { InboxPage, type SingerFairnessInfo } from './pages/InboxPage';
 import { QueuePage } from './pages/QueuePage';
@@ -83,9 +90,40 @@ export const App: React.FC = () => {
   const [vdjDockActive, setVdjDockActive] = useState(false);
   const [vdjLiveConnected, setVdjLiveConnected] = useState(false);
   const [vdjQrVisible, setVdjQrVisible] = useState(false);
+  const [vdjBannerText, setVdjBannerText] = useState('');
+  const [vdjOverlayTheme, setVdjOverlayTheme] = useState<VdjOverlayTheme>('midnight-gold');
+  const [vdjBannerFont, setVdjBannerFont] = useState<VdjBannerFont>('modern-bold');
   const [isMaximized, setIsMaximized] = useState(false);
-  const prevVdjDeckPathsRef = useRef<{ 1: string; 2: string } | null>(null);
+  const deckTrackersRef = useRef<{
+    1: {
+      filePath: string;
+      reqId: string | null;
+      singerName: string;
+      songTitle: string;
+      everPlayed: boolean;
+      peakPosition: number;
+      lastPosition: number;
+      isMoving: boolean;
+      stageCalled: boolean;
+      upNextSent: boolean;
+    };
+    2: {
+      filePath: string;
+      reqId: string | null;
+      singerName: string;
+      songTitle: string;
+      everPlayed: boolean;
+      peakPosition: number;
+      lastPosition: number;
+      isMoving: boolean;
+      stageCalled: boolean;
+      upNextSent: boolean;
+    };
+  } | null>(null);
   const autoCalledIdsRef = useRef<Set<string>>(new Set());
+  const autoPushedDuetIdsRef = useRef<Set<string>>(new Set());
+  const knownDuetPartnerIdsRef = useRef<Set<string>>(new Set());
+  const duetWatchSeededRef = useRef(false);
   const activeQueueRef = useRef<ResolvedRequest[]>([]);
 
   const knownPendingIds = useRef<Set<string>>(new Set());
@@ -534,6 +572,15 @@ export const App: React.FC = () => {
       });
       if (res.exitCode === 0 && res.createdFilePath) {
         await handleAttachLocalFile(req, res.createdFilePath, req.youtubeUrl);
+        // Smooth 1-click flow: unless held waiting for a duet partner, auto-approve & push to VirtualDJ!
+        const waitingForPartner = Boolean(req.seekingDuet && !req.duetPartnerName);
+        if (!waitingForPartner && req.status === 'pending') {
+          await handleApprove({ ...req, localFilePath: res.createdFilePath });
+        } else if (waitingForPartner) {
+          notify(
+            `✅ Pre-downloaded "${req.songTitle}" — held until ${req.singerName} gets a duet partner!`
+          );
+        }
       } else {
         notify('Download finished without a detected file — opening Sourcing Drawer for details.');
         setSourcingRequestId(req.id);
@@ -629,9 +676,39 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleApprove = async (req: ResolvedRequest) => {
-    await mutateRequest(req, { status: 'approved', djNote: '' });
-    notify(`Approved "${req.songTitle}" for ${req.singerName}.`);
+  const handleApprove = async (
+    req: ResolvedRequest,
+    options?: { forceHostDuet?: boolean }
+  ) => {
+    const isHostDuet = Boolean(options?.forceHostDuet && req.seekingDuet && !req.duetPartnerName);
+    const singerLabel = req.duetPartnerName
+      ? `${req.singerName} & ${req.duetPartnerName}`
+      : isHostDuet
+        ? `${req.singerName} + Host`
+        : req.singerName;
+
+    await mutateRequest(req, {
+      status: 'approved',
+      djNote: isHostDuet ? 'HOST_DUET::The DJ is joining you for the duet!' : '',
+    });
+
+    // Smooth workflow: approving a ready track automatically pushes it straight into VirtualDJ's Karaoke Queue!
+    if (req.localFilePath && settings?.vdjNetworkUrl?.trim()) {
+      try {
+        await window.karaokeApi.sendTrackToVdj({
+          id: req.id,
+          singerName: singerLabel,
+          artist: req.artist,
+          songTitle: req.songTitle,
+          filePath: req.localFilePath,
+        });
+        notify(`✅ Approved & pushed "${req.songTitle}" (${singerLabel}) straight to VirtualDJ Karaoke!`);
+        return;
+      } catch {
+        // VirtualDJ may not be open right now — still approved in Curzaoke Queue cleanly
+      }
+    }
+    notify(`Approved "${req.songTitle}" for ${singerLabel}.`);
   };
 
   const handleDecline = async (req: ResolvedRequest, reason: string) => {
@@ -747,7 +824,27 @@ export const App: React.FC = () => {
       trackId: newTrack.id,
       ...(youtubeUrl ? { youtubeUrl } : {}),
     });
-    notify('Local track linked & ready to drag into Virtual DJ!');
+
+    const waitingDuet = Boolean(req.seekingDuet && !req.duetPartnerName);
+    if (req.status === 'approved' && !waitingDuet && settings?.vdjNetworkUrl?.trim()) {
+      const singerLabel = req.duetPartnerName
+        ? `${req.singerName} & ${req.duetPartnerName}`
+        : req.singerName;
+      try {
+        await window.karaokeApi.sendTrackToVdj({
+          id: req.id,
+          singerName: singerLabel,
+          artist: req.artist,
+          songTitle: req.songTitle,
+          filePath,
+        });
+        notify(`✅ Track linked & pushed "${req.songTitle}" (${singerLabel}) straight to VirtualDJ Karaoke!`);
+        return;
+      } catch {
+        // fallback toast below
+      }
+    }
+    notify('Local track linked & ready for VirtualDJ!');
   };
 
   const handleAddTestRequest = () => {
@@ -862,20 +959,23 @@ export const App: React.FC = () => {
     try {
       await window.karaokeApi.loadTrackToVdjDeck({ deck, filePath: req.localFilePath });
       const deckLetter = deck === 1 ? 'A' : 'B';
+      const otherDeck: 1 | 2 = deck === 1 ? 2 : 1;
+      const otherPlaying = Boolean(deckTrackersRef.current?.[otherDeck]?.isMoving);
+
       if (settings?.vdjAutoCallEnabled !== false && req.status === 'approved') {
-        autoCalledIdsRef.current.add(req.id);
-        await handleCallSinger(req).catch(() => {});
-        const nextUp = activeQueue.find(
-          (r) =>
-            r.status === 'approved' &&
-            r.id !== req.id &&
-            !autoCalledIdsRef.current.has(r.id) &&
-            !r.djNote?.startsWith('UP_NEXT::')
-        );
-        if (nextUp) {
-          await handleNotifyUpNext(nextUp).catch(() => {});
+        if (otherPlaying) {
+          // Other deck is singing right now — send "Up Next!" instead of "On Now!", Deck Watcher will auto-call when other deck finishes!
+          if (!req.djNote?.startsWith('UP_NEXT::')) {
+            await handleNotifyUpNext(req).catch(() => {});
+          }
+          notify(
+            `⚡ Pre-cued "${req.songTitle}" on Deck ${deckLetter} — sent "Up Next!" to ${req.singerName} (waiting for Deck ${otherDeck === 1 ? 'A' : 'B'} to finish).`
+          );
+        } else {
+          autoCalledIdsRef.current.add(req.id);
+          await handleCallSinger(req).catch(() => {});
+          notify(`💿 Loaded "${req.songTitle}" on Deck ${deckLetter} & buzzed ${req.singerName}!`);
         }
-        notify(`💿 Loaded "${req.songTitle}" on Deck ${deckLetter} & buzzed ${req.singerName}!`);
       } else {
         notify(`💿 Loaded "${req.songTitle}" directly onto VirtualDJ Deck ${deckLetter}!`);
       }
@@ -893,58 +993,136 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleQuickToggleVdjQr = async () => {
+  const pushBroadcastStageOverlay = async (opts: {
+    showQr: boolean;
+    bannerText: string;
+    theme?: VdjOverlayTheme;
+    fontStyle?: VdjBannerFont;
+  }) => {
     if (!settings) return;
-    try {
-      const nextEnabled = !vdjQrVisible;
-      if (!nextEnabled) {
-        await window.karaokeApi.setVdjQrLogo({ enabled: false });
-        setVdjQrVisible(false);
-        notify('📱 QR Code hidden on VirtualDJ Video Screen.');
-        return;
-      }
-      const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
-        .trim()
-        .replace(/\/+$/, '');
+    const theme = opts.theme ?? vdjOverlayTheme;
+    const fontStyle = opts.fontStyle ?? vdjBannerFont;
+    let qrDataUrl = '';
+    const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
+      .trim()
+      .replace(/\/+$/, '');
+    if (opts.showQr && baseGuestUrl) {
       const params = new URLSearchParams();
       if (settings.gigId && settings.gigId !== 'main') params.set('gig', settings.gigId);
       if (settings.includePinInQr && gig?.pinRequired && currentPin) params.set('pin', currentPin);
       const qs = params.toString();
       const targetUrl = qs ? `${baseGuestUrl}?${qs}` : baseGuestUrl;
-      const qrDataUrl = await QRCode.toDataURL(targetUrl, {
+      qrDataUrl = await QRCode.toDataURL(targetUrl, {
         width: 480,
         margin: 2,
         color: { dark: '#050814', light: '#ffffff' },
       });
-      await window.karaokeApi.setVdjQrLogo({
-        enabled: true,
-        djName: settings.djName,
-        guestUrlDisplay: baseGuestUrl,
-        qrDataUrl,
-        pin: currentPin,
-        pinRequired: Boolean(gig?.pinRequired),
-        upNext: upNextLabel,
+    }
+    await window.karaokeApi.setVdjStageOverlay({
+      showQr: opts.showQr,
+      bannerText: opts.bannerText,
+      theme,
+      fontStyle,
+      djName: settings.djName,
+      guestUrlDisplay: baseGuestUrl,
+      qrDataUrl,
+      pin: currentPin,
+      pinRequired: Boolean(gig?.pinRequired),
+    });
+    setVdjQrVisible(opts.showQr);
+    setVdjBannerText(opts.bannerText);
+    setVdjOverlayTheme(theme);
+    setVdjBannerFont(fontStyle);
+  };
+
+  const handleQuickToggleVdjQr = async () => {
+    try {
+      const nextEnabled = !vdjQrVisible;
+      await pushBroadcastStageOverlay({
+        showQr: nextEnabled,
+        bannerText: vdjBannerText,
       });
-      setVdjQrVisible(true);
-      notify('📱 Curzaoke QR Code turned ON in VirtualDJ Video Screen!');
+      notify(
+        nextEnabled
+          ? '📱 Curzaoke QR Code turned ON in VirtualDJ Video Screen!'
+          : '📱 QR Code hidden on VirtualDJ Video Screen.'
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not toggle VirtualDJ QR overlay.');
     }
   };
 
-  // Keep activeQueueRef fresh for the VirtualDJ Deck Watcher without restarting its interval
+  const handleSendVdjBanner = async (
+    text: string,
+    opts?: { theme?: VdjOverlayTheme; fontStyle?: VdjBannerFont }
+  ) => {
+    try {
+      const clean = text.trim();
+      await pushBroadcastStageOverlay({
+        showQr: vdjQrVisible,
+        bannerText: clean,
+        theme: opts?.theme,
+        fontStyle: opts?.fontStyle,
+      });
+      notify(
+        clean
+          ? `📺 Shown "${clean}" on VirtualDJ bottom banner!`
+          : '📺 Cleared VirtualDJ bottom banner.'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update VirtualDJ screen banner.');
+    }
+  };
+
+  // Auto-Queue Matched Duets:
+  // Duet requests stay held in Inbox until a partner taps "I'll Sing With Them!" on their phone.
+  // The instant a partner joins, auto-approve & push straight into VirtualDJ Karaoke Queue!
+  useEffect(() => {
+    if (!duetWatchSeededRef.current) {
+      if (resolvedRequests.length > 0 || cloudConnected) {
+        for (const r of resolvedRequests) {
+          if (r.seekingDuet && r.duetPartnerName) {
+            knownDuetPartnerIdsRef.current.add(r.id);
+          }
+        }
+        duetWatchSeededRef.current = true;
+      }
+      return;
+    }
+
+    for (const r of resolvedRequests) {
+      if (
+        r.seekingDuet &&
+        r.duetPartnerName &&
+        !knownDuetPartnerIdsRef.current.has(r.id) &&
+        !autoPushedDuetIdsRef.current.has(r.id)
+      ) {
+        knownDuetPartnerIdsRef.current.add(r.id);
+        autoPushedDuetIdsRef.current.add(r.id);
+        if (r.status === 'pending') {
+          handleApprove(r).catch(() => {});
+          notify(
+            `🤝 Duet matched! ${r.duetPartnerName} joined ${r.singerName} — auto-queued into VirtualDJ!`
+          );
+        }
+      }
+    }
+  }, [resolvedRequests, cloudConnected]);
+
+  // Keep activeQueueRef fresh for the VirtualDJ Dual-Deck Intelligence without restarting its interval
   useEffect(() => {
     activeQueueRef.current = activeQueue;
   }, [activeQueue]);
 
-  // Hands-Free VirtualDJ Deck Watcher:
-  // When the DJ double-clicks / loads a singer's track onto Deck 1 or Deck 2 in VirtualDJ,
-  // Curzaoke automatically sends "It's Your Turn!" to that singer, "Up Next!" to the next singer,
-  // and marks the previous playing song Done!
+  // Smart Dual-Deck VirtualDJ Stage Intelligence:
+  // - Load onto Deck A when Deck B is idle -> "It's Your Turn!"
+  // - Pre-cue on Deck B while Deck A is playing -> "Up Next!" (waits for Deck A to finish!)
+  // - When Deck A finishes (or Deck B starts playing) -> marks Deck A Done & calls Deck B to stage!
+  // - If DJ replaces a called singer's track BEFORE playing it (No-Show!) -> sends Missed Stage alert!
   useEffect(() => {
     if (!settings?.vdjNetworkUrl?.trim()) {
       setVdjLiveConnected(false);
-      prevVdjDeckPathsRef.current = null;
+      deckTrackersRef.current = null;
       return;
     }
 
@@ -963,6 +1141,38 @@ export const App: React.FC = () => {
       return Boolean(sa && sb && sa === sb);
     };
 
+    const matchQueueRequest = (
+      deckInfo: { filePath: string; singer: string; title: string },
+      queueSnapshot: ResolvedRequest[],
+      excludeReqId?: string | null
+    ): ResolvedRequest | null => {
+      if (!deckInfo.filePath) return null;
+      const deckNormTitle = normalizeForSearch(deckInfo.title || '');
+      const candidates = queueSnapshot.filter((r) => {
+        if (r.id === excludeReqId) return false;
+        if (r.status !== 'approved' && r.status !== 'playing') return false;
+        if (r.localFilePath && pathsMatch(r.localFilePath, deckInfo.filePath)) return true;
+        if (deckNormTitle && deckNormTitle.length >= 3) {
+          const reqNormTitle = normalizeForSearch(r.songTitle);
+          if (
+            reqNormTitle &&
+            (deckNormTitle === reqNormTitle || deckNormTitle.includes(reqNormTitle))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (candidates.length === 0) return null;
+      const vdjSingerLower = deckInfo.singer.trim().toLowerCase();
+      return (
+        (vdjSingerLower &&
+          candidates.find((c) => c.singerName.trim().toLowerCase() === vdjSingerLower)) ||
+        candidates.find((c) => c.status === 'approved') ||
+        candidates[0]
+      );
+    };
+
     let cancelled = false;
 
     const pollVdjDecks = async () => {
@@ -971,89 +1181,196 @@ export const App: React.FC = () => {
         if (cancelled) return;
         setVdjLiveConnected(state.connected);
         if (!state.connected) {
-          prevVdjDeckPathsRef.current = null;
+          deckTrackersRef.current = null;
           return;
         }
 
         const d1 = state.decks[0];
         const d2 = state.decks[1];
-        const curr = { 1: normPath(d1.filePath), 2: normPath(d2.filePath) };
+        const n1 = normPath(d1.filePath);
+        const n2 = normPath(d2.filePath);
 
         // First poll after connect: seed current decks so we never fire false notifications on startup
-        if (!prevVdjDeckPathsRef.current) {
-          prevVdjDeckPathsRef.current = curr;
+        if (!deckTrackersRef.current) {
+          deckTrackersRef.current = {
+            1: {
+              filePath: n1,
+              reqId: null,
+              singerName: d1.singer,
+              songTitle: d1.title,
+              everPlayed: d1.isAudible || d1.position >= 0.03,
+              peakPosition: d1.position,
+              lastPosition: d1.position,
+              isMoving: d1.isAudible,
+              stageCalled: false,
+              upNextSent: false,
+            },
+            2: {
+              filePath: n2,
+              reqId: null,
+              singerName: d2.singer,
+              songTitle: d2.title,
+              everPlayed: d2.isAudible || d2.position >= 0.03,
+              peakPosition: d2.position,
+              lastPosition: d2.position,
+              isMoving: d2.isAudible,
+              stageCalled: false,
+              upNextSent: false,
+            },
+          };
           return;
         }
 
-        const prev = prevVdjDeckPathsRef.current;
-        prevVdjDeckPathsRef.current = curr;
-
-        if (settings.vdjAutoCallEnabled === false) return;
-
-        const changedDecks: Array<{ deck: 1 | 2; filePath: string; singer: string; title: string }> = [];
-        if (curr[1] && curr[1] !== prev[1]) changedDecks.push(d1);
-        if (curr[2] && curr[2] !== prev[2]) changedDecks.push(d2);
-
-        if (changedDecks.length === 0) return;
-
+        const trackers = deckTrackersRef.current;
         const queueSnapshot = activeQueueRef.current;
+        const autoOn = settings.vdjAutoCallEnabled !== false;
 
-        for (const deckInfo of changedDecks) {
-          const deckNormTitle = normalizeForSearch(deckInfo.title || '');
-          const candidates = queueSnapshot.filter((r) => {
-            if (r.status !== 'approved' || autoCalledIdsRef.current.has(r.id)) return false;
-            if (r.localFilePath && pathsMatch(r.localFilePath, deckInfo.filePath)) return true;
-            if (deckNormTitle && deckNormTitle.length >= 3) {
-              const reqNormTitle = normalizeForSearch(r.songTitle);
-              if (
-                reqNormTitle &&
-                (deckNormTitle === reqNormTitle || deckNormTitle.includes(reqNormTitle))
-              ) {
-                return true;
+        // First update live playback motion on unchanged decks
+        const deckSnapMap = { 1: d1, 2: d2 } as const;
+        const deckNormMap = { 1: n1, 2: n2 } as const;
+
+        for (const num of [1, 2] as const) {
+          const snap = deckSnapMap[num];
+          const slot = trackers[num];
+          if (deckNormMap[num] === slot.filePath && slot.filePath) {
+            const moving = snap.isAudible || snap.position > slot.lastPosition + 0.002;
+            slot.isMoving = moving;
+            if (moving || snap.position >= 0.03) {
+              slot.everPlayed = true;
+            }
+            if (snap.position > slot.peakPosition) {
+              slot.peakPosition = snap.position;
+            }
+            slot.lastPosition = snap.position;
+          }
+        }
+
+        // Process deck track replacements / new loads
+        for (const num of [1, 2] as const) {
+          const otherNum: 1 | 2 = num === 1 ? 2 : 1;
+          const deckLetter = num === 1 ? 'A' : 'B';
+          const otherLetter = otherNum === 1 ? 'A' : 'B';
+          const snap = deckSnapMap[num];
+          const currPath = deckNormMap[num];
+          const slot = trackers[num];
+          const otherSlot = trackers[otherNum];
+
+          if (currPath !== slot.filePath) {
+            // 1. Check what happened to the PREVIOUS singer on this deck!
+            if (autoOn && slot.reqId && slot.reqId !== otherSlot.reqId) {
+              const prevReq = queueSnapshot.find((r) => r.id === slot.reqId);
+              if (prevReq && (prevReq.status === 'playing' || prevReq.status === 'approved')) {
+                if (slot.everPlayed || slot.peakPosition >= 0.05) {
+                  await mutateRequest(prevReq, { status: 'done' }).catch(() => {});
+                  notify(`✅ ${prevReq.singerName} finished on Deck ${deckLetter} — marked Done!`);
+                } else if (slot.stageCalled) {
+                  // Replaced BEFORE playing -> Singer was a NO-SHOW!
+                  await handleMissedStage(prevReq).catch(() => {});
+                  notify(
+                    `⏭️ ${prevReq.singerName} replaced before playing — sent Missed Stage alert!`
+                  );
+                }
               }
             }
-            return false;
-          });
-          if (candidates.length === 0) continue;
 
-          // If two singers queued the same song, prefer the one whose name matches VirtualDJ's singer tag
-          const vdjSingerLower = deckInfo.singer.trim().toLowerCase();
-          const matchedReq =
-            (vdjSingerLower &&
-              candidates.find((c) => c.singerName.trim().toLowerCase() === vdjSingerLower)) ||
-            candidates[0];
+            // 2. Match the NEW track loaded onto this deck
+            const matched = matchQueueRequest(snap, queueSnapshot, otherSlot.reqId);
+            const nextSlot = {
+              filePath: currPath,
+              reqId: matched?.id ?? null,
+              singerName: matched?.singerName ?? snap.singer,
+              songTitle: matched?.songTitle ?? snap.title,
+              everPlayed: snap.isAudible || snap.position >= 0.03,
+              peakPosition: snap.position,
+              lastPosition: snap.position,
+              isMoving: snap.isAudible,
+              stageCalled: matched?.status === 'playing' || (matched ? autoCalledIdsRef.current.has(matched.id) : false),
+              upNextSent: Boolean(matched?.djNote?.startsWith('UP_NEXT::')),
+            };
+            trackers[num] = nextSlot;
 
-          autoCalledIdsRef.current.add(matchedReq.id);
-
-          // 1. Automatically mark any previous "Now Singing" track as Done if it's no longer on Deck 1 or 2
-          const prevPlaying = queueSnapshot.filter(
-            (r) =>
-              r.status === 'playing' &&
-              r.id !== matchedReq.id &&
-              (!r.localFilePath ||
-                (!pathsMatch(r.localFilePath, d1.filePath) &&
-                  !pathsMatch(r.localFilePath, d2.filePath)))
-          );
-          for (const doneReq of prevPlaying) {
-            await mutateRequest(doneReq, { status: 'done' }).catch(() => {});
+            if (autoOn && matched && !nextSlot.stageCalled) {
+              const otherDeckPlaying =
+                otherSlot.isMoving || deckSnapMap[otherNum].isAudible;
+              if (otherDeckPlaying && !nextSlot.isMoving) {
+                // Other deck is currently singing -> send "Up Next!" and wait until it finishes!
+                if (!nextSlot.upNextSent) {
+                  nextSlot.upNextSent = true;
+                  await handleNotifyUpNext(matched).catch(() => {});
+                }
+                notify(
+                  `⚡ Deck ${deckLetter} pre-cued → Sent "Up Next!" to ${matched.singerName} (waiting for Deck ${otherLetter} to finish)`
+                );
+              } else {
+                // Other deck is idle -> call them straight to stage!
+                nextSlot.stageCalled = true;
+                autoCalledIdsRef.current.add(matched.id);
+                await handleCallSinger(matched).catch(() => {});
+                notify(
+                  `🎤 Deck ${deckLetter} loaded → Auto-called ${matched.singerName} to the stage!`
+                );
+              }
+            }
           }
+        }
 
-          // 2. Automatically call the newly loaded singer to the stage!
-          await handleCallSinger(matchedReq).catch(() => {});
-          notify(
-            `🎧 VDJ Deck ${deckInfo.deck} loaded → Auto-called ${matchedReq.singerName} to the stage!`
-          );
+        // Process playback transitions (song started on pre-cued deck OR song finished!)
+        if (autoOn) {
+          for (const num of [1, 2] as const) {
+            const otherNum: 1 | 2 = num === 1 ? 2 : 1;
+            const deckLetter = num === 1 ? 'A' : 'B';
+            const otherLetter = otherNum === 1 ? 'A' : 'B';
+            const slot = trackers[num];
+            const otherSlot = trackers[otherNum];
+            const snap = deckSnapMap[num];
 
-          // 3. Automatically send "Up Next!" heads-up to the next approved singer waiting behind them
-          const nextUp = queueSnapshot.find(
-            (r) =>
-              r.status === 'approved' &&
-              r.id !== matchedReq.id &&
-              !autoCalledIdsRef.current.has(r.id) &&
-              !r.djNote?.startsWith('UP_NEXT::')
-          );
-          if (nextUp) {
-            await handleNotifyUpNext(nextUp).catch(() => {});
+            // A) If a pre-cued deck starts playing -> immediately ensure its singer is Called to Stage!
+            if (slot.isMoving && slot.reqId && !slot.stageCalled) {
+              const req = queueSnapshot.find((r) => r.id === slot.reqId);
+              if (req && req.status === 'approved') {
+                slot.stageCalled = true;
+                autoCalledIdsRef.current.add(req.id);
+                await handleCallSinger(req).catch(() => {});
+                notify(`🎤 Deck ${deckLetter} started → Called ${req.singerName} to the stage!`);
+              }
+              // Mark the other deck Done if it already finished playing and stopped
+              if (otherSlot.reqId && otherSlot.everPlayed && !otherSlot.isMoving) {
+                const otherReq = queueSnapshot.find((r) => r.id === otherSlot.reqId);
+                if (otherReq && otherReq.status === 'playing') {
+                  await mutateRequest(otherReq, { status: 'done' }).catch(() => {});
+                }
+              }
+            }
+
+            // B) If this deck FINISHED its song (played past 72% and now stopped/near end) ->
+            //    mark Done AND immediately call whoever is locked & loaded on the other deck!
+            const finishedSong =
+              slot.everPlayed &&
+              slot.peakPosition >= 0.72 &&
+              !slot.isMoving &&
+              !snap.isAudible &&
+              (snap.position >= 0.94 || snap.position <= 0.02);
+
+            if (finishedSong && slot.reqId) {
+              const doneReq = queueSnapshot.find((r) => r.id === slot.reqId);
+              if (doneReq && doneReq.status === 'playing') {
+                await mutateRequest(doneReq, { status: 'done' }).catch(() => {});
+                // Check if next singer is already pre-cued on the other deck!
+                if (otherSlot.reqId && !otherSlot.stageCalled) {
+                  const nextReq = queueSnapshot.find((r) => r.id === otherSlot.reqId);
+                  if (nextReq && nextReq.status === 'approved') {
+                    otherSlot.stageCalled = true;
+                    autoCalledIdsRef.current.add(nextReq.id);
+                    await handleCallSinger(nextReq).catch(() => {});
+                    notify(
+                      `🎤 Deck ${deckLetter} finished → Marked ${doneReq.singerName} Done & Called ${nextReq.singerName} (Deck ${otherLetter}) to stage!`
+                    );
+                    continue;
+                  }
+                }
+                notify(`✅ ${doneReq.singerName} finished on Deck ${deckLetter} — marked Done!`);
+              }
+            }
           }
         }
       } catch {
@@ -1062,7 +1379,7 @@ export const App: React.FC = () => {
     };
 
     pollVdjDecks();
-    const iv = window.setInterval(pollVdjDecks, 2500);
+    const iv = window.setInterval(pollVdjDecks, 2000);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
@@ -1153,7 +1470,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.1.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.2.0</span>
           </span>
           {!vdjDockActive ? (
             <>
@@ -1505,6 +1822,7 @@ export const App: React.FC = () => {
               pendingRequests={pendingRequests}
               singerFairness={singerFairness}
               isConnected={cloudConnected}
+              vdjLiveConnected={vdjLiveConnected}
               downloadingReqId={downloadingReqId}
               onApprove={handleApprove}
               onDecline={handleDecline}
@@ -1523,10 +1841,14 @@ export const App: React.FC = () => {
               vdjLiveConnected={vdjLiveConnected}
               vdjAutoCallEnabled={settings.vdjAutoCallEnabled !== false}
               vdjQrVisible={vdjQrVisible}
+              vdjBannerText={vdjBannerText}
+              vdjOverlayTheme={vdjOverlayTheme}
+              vdjBannerFont={vdjBannerFont}
               onToggleVdjAutoCall={() =>
                 handleSaveSettings({ vdjAutoCallEnabled: settings.vdjAutoCallEnabled === false })
               }
               onToggleVdjQr={handleQuickToggleVdjQr}
+              onSendVdjBanner={handleSendVdjBanner}
               onToggleVdjVideo={handleToggleVdjVideo}
               onLoadToVdjDeck={handleLoadToVdjDeck}
               onSetStatus={(req, status) => mutateRequest(req, { status }).then(() => {})}

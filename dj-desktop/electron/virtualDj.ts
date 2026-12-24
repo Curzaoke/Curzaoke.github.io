@@ -193,6 +193,8 @@ export interface VdjDeckSnapshot {
   filePath: string;
   singer: string;
   title: string;
+  isAudible: boolean;
+  position: number;
 }
 
 export interface VdjDecksState {
@@ -200,25 +202,51 @@ export interface VdjDecksState {
   decks: [VdjDeckSnapshot, VdjDeckSnapshot];
 }
 
+function parseVdjBool(val: string): boolean {
+  const v = val.trim().toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes' || v === 'on';
+}
+
+function parseVdjNumber(val: string): number {
+  const n = Number.parseFloat(val.replace(/%/g, '').trim());
+  if (!Number.isFinite(n)) return 0;
+  // Normalize 0..100 percentages down to 0..1 if needed
+  return n > 1.05 ? Math.min(1, n / 100) : Math.max(0, n);
+}
+
 export async function getVirtualDjDecksState(networkUrl: string): Promise<VdjDecksState> {
   const base = networkUrl.trim().replace(/\/+$/, '');
-  if (!base) {
-    return {
-      connected: false,
-      decks: [
-        { deck: 1, filePath: '', singer: '', title: '' },
-        { deck: 2, filePath: '', singer: '', title: '' },
-      ],
-    };
-  }
+  const empty: VdjDecksState = {
+    connected: false,
+    decks: [
+      { deck: 1, filePath: '', singer: '', title: '', isAudible: false, position: 0 },
+      { deck: 2, filePath: '', singer: '', title: '', isAudible: false, position: 0 },
+    ],
+  };
+  if (!base) return empty;
   try {
-    const [d1Path, d1Singer, d1Title, d2Path, d2Singer, d2Title] = await Promise.all([
+    const [
+      d1Path,
+      d1Singer,
+      d1Title,
+      d1Audible,
+      d1Pos,
+      d2Path,
+      d2Singer,
+      d2Title,
+      d2Audible,
+      d2Pos,
+    ] = await Promise.all([
       queryVirtualDjScript(base, 'deck 1 get_filepath', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 1 get_loaded_song "singer"', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 1 get_loaded_song "title"', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 1 is_audible', 1200).catch(() => 'false'),
+      queryVirtualDjScript(base, 'deck 1 get_position', 1200).catch(() => '0'),
       queryVirtualDjScript(base, 'deck 2 get_filepath', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 2 get_loaded_song "singer"', 1200).catch(() => ''),
       queryVirtualDjScript(base, 'deck 2 get_loaded_song "title"', 1200).catch(() => ''),
+      queryVirtualDjScript(base, 'deck 2 is_audible', 1200).catch(() => 'false'),
+      queryVirtualDjScript(base, 'deck 2 get_position', 1200).catch(() => '0'),
     ]);
     // Verify connection explicitly if both decks are empty
     if (!d1Path && !d2Path) {
@@ -227,18 +255,26 @@ export async function getVirtualDjDecksState(networkUrl: string): Promise<VdjDec
     return {
       connected: true,
       decks: [
-        { deck: 1, filePath: d1Path, singer: d1Singer, title: d1Title },
-        { deck: 2, filePath: d2Path, singer: d2Singer, title: d2Title },
+        {
+          deck: 1,
+          filePath: d1Path,
+          singer: d1Singer,
+          title: d1Title,
+          isAudible: parseVdjBool(d1Audible),
+          position: parseVdjNumber(d1Pos),
+        },
+        {
+          deck: 2,
+          filePath: d2Path,
+          singer: d2Singer,
+          title: d2Title,
+          isAudible: parseVdjBool(d2Audible),
+          position: parseVdjNumber(d2Pos),
+        },
       ],
     };
   } catch {
-    return {
-      connected: false,
-      decks: [
-        { deck: 1, filePath: '', singer: '', title: '' },
-        { deck: 2, filePath: '', singer: '', title: '' },
-      ],
-    };
+    return empty;
   }
 }
 
@@ -373,6 +409,7 @@ async function renderHtmlToPng(html: string, width: number, height: number, outP
 }
 
 export type VdjOverlayTheme = 'midnight-gold' | 'neon-sapphire' | 'ruby-stage' | 'minimal-dark';
+export type VdjBannerFont = 'modern-bold' | 'curzaoke-script' | 'clean-sans' | 'classic-serif';
 
 const OVERLAY_THEME_PALETTES: Record<
   VdjOverlayTheme,
@@ -535,6 +572,241 @@ export async function exportVirtualDjQrOverlays(params: {
   ]);
 
   return { cornerPath, screenPath, overlayDir };
+}
+
+/**
+ * Renders a sleek 1920x1080 fully-transparent Broadcast Stage Overlay PNG
+ * featuring a compact bottom-of-screen Lower-Third message pill (never covering lyrics!)
+ * and/or a compact top-right QR badge, then refreshes VirtualDJ's Video Logo live.
+ */
+export async function updateVirtualDjBroadcastOverlay(params: {
+  networkUrl: string;
+  vdjRootDir: string;
+  showQr: boolean;
+  bannerText: string;
+  theme?: VdjOverlayTheme;
+  fontStyle?: VdjBannerFont;
+  djName: string;
+  guestUrlDisplay: string;
+  qrDataUrl?: string;
+  pin?: string;
+  pinRequired?: boolean;
+  headline?: string;
+  tagline?: string;
+  logoDataUrl?: string;
+  liarFontDataUrl?: string;
+}): Promise<{ ok: boolean; overlayPath: string; visible: boolean }> {
+  const cleanBanner = (params.bannerText || '').replace(/\r?\n/g, ' ').trim().slice(0, 110);
+  const showAnything = Boolean(params.showQr || cleanBanner);
+
+  if (!showAnything) {
+    await executeVirtualDjScript(params.networkUrl, 'setting "videoLogo" 0');
+    return { ok: true, overlayPath: '', visible: false };
+  }
+
+  const baseDir = params.vdjRootDir.trim() || getDefaultVirtualDjDir();
+  const overlayDir = await ensureWritableDir(
+    path.join(baseDir, 'Curzaoke Overlay'),
+    'Curzaoke Overlay'
+  );
+  const overlayPath = path.join(overlayDir, 'Curzaoke-Stage-Overlay.png');
+
+  const pal =
+    OVERLAY_THEME_PALETTES[params.theme ?? 'midnight-gold'] ??
+    OVERLAY_THEME_PALETTES['midnight-gold'];
+
+  const fontCssMap: Record<VdjBannerFont, { family: string; size: string; weight: number; spacing: string }> = {
+    'modern-bold': { family: "'Segoe UI', 'Bahnschrift', system-ui, sans-serif", size: '34px', weight: 800, spacing: '0.02em' },
+    'curzaoke-script': { family: "'Liar Script', Georgia, cursive", size: '48px', weight: 400, spacing: '0.01em' },
+    'clean-sans': { family: "'Segoe UI', Arial, sans-serif", size: '32px', weight: 600, spacing: '0.03em' },
+    'classic-serif': { family: "Georgia, 'Times New Roman', serif", size: '35px', weight: 700, spacing: '0.02em' },
+  };
+  const chosenFont = fontCssMap[params.fontStyle ?? 'modern-bold'] ?? fontCssMap['modern-bold'];
+
+  const safeName = escapeXmlTag(params.djName || 'Curzaoke');
+  const safeHeadline = escapeXmlTag((params.headline || 'SCAN TO SING').trim());
+  const safePin = escapeXmlTag(params.pin || '');
+  const safeUrl = escapeXmlTag((params.guestUrlDisplay || '').replace(/^https?:\/\//i, ''));
+  const safeBanner = escapeXmlTag(cleanBanner);
+
+  const html = `<!doctype html>
+<html>
+<head><style>
+  ${
+    params.liarFontDataUrl
+      ? `@font-face { font-family: 'Liar Script'; src: url('${params.liarFontDataUrl}') format('truetype'); }`
+      : ''
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    background: transparent;
+    overflow: hidden;
+    position: relative;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .qr-corner {
+    position: absolute;
+    top: 30px;
+    right: 34px;
+    width: 248px;
+    border-radius: 24px;
+    background: ${pal.cardBg};
+    border: 3px solid ${pal.border};
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+  }
+  .qr-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .qr-logo {
+    width: 34px;
+    height: 34px;
+    object-fit: contain;
+  }
+  .qr-brand {
+    font-size: 17px;
+    font-weight: 900;
+    color: ${pal.accent};
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .qr-sub {
+    font-size: 10px;
+    font-weight: 800;
+    color: ${pal.accentText};
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .qr-box {
+    background: #ffffff;
+    padding: 8px;
+    border-radius: 14px;
+    border: 2.5px solid ${pal.border};
+  }
+  .qr-box img {
+    width: 168px;
+    height: 168px;
+    display: block;
+  }
+  .qr-pin {
+    font-size: 16px;
+    font-weight: 900;
+    color: #070a14;
+    background: ${pal.pinBg};
+    padding: 3px 16px;
+    border-radius: 999px;
+    letter-spacing: 0.14em;
+  }
+  .qr-url {
+    font-size: 11px;
+    color: #cbd5e1;
+    font-weight: 700;
+  }
+  .lower-third-wrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 28px;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .lower-third {
+    max-width: 1620px;
+    min-width: 480px;
+    padding: 14px 34px;
+    border-radius: 999px;
+    background: ${pal.cardBg};
+    border: 2.5px solid ${pal.border};
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .lt-logo {
+    width: 42px;
+    height: 42px;
+    object-fit: contain;
+    flex-shrink: 0;
+    filter: drop-shadow(0 0 12px rgba(59, 130, 246, 0.65));
+  }
+  .lt-badge {
+    font-size: 14px;
+    font-weight: 900;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #070a14;
+    background: ${pal.pinBg};
+    padding: 5px 14px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+  .lt-text {
+    font-family: ${chosenFont.family};
+    font-size: ${chosenFont.size};
+    font-weight: ${chosenFont.weight};
+    letter-spacing: ${chosenFont.spacing};
+    color: #ffffff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style></head>
+<body>
+  ${
+    params.showQr && params.qrDataUrl
+      ? `<div class="qr-corner">
+          <div class="qr-head">
+            ${params.logoDataUrl ? `<img class="qr-logo" src="${params.logoDataUrl}" />` : ''}
+            <div>
+              <div class="qr-brand">${safeName}</div>
+              <div class="qr-sub">${safeHeadline}</div>
+            </div>
+          </div>
+          <div class="qr-box"><img src="${params.qrDataUrl}" /></div>
+          ${params.pinRequired && safePin ? `<div class="qr-pin">PIN: ${safePin}</div>` : ''}
+          <div class="qr-url">${safeUrl}</div>
+        </div>`
+      : ''
+  }
+  ${
+    safeBanner
+      ? `<div class="lower-third-wrap">
+          <div class="lower-third">
+            ${params.logoDataUrl ? `<img class="lt-logo" src="${params.logoDataUrl}" />` : ''}
+            <span class="lt-badge">${safeName}</span>
+            <span class="lt-text">${safeBanner}</span>
+          </div>
+        </div>`
+      : ''
+  }
+</body></html>`;
+
+  await renderHtmlToPng(html, 1920, 1080, overlayPath);
+
+  const safePath = overlayPath.replace(/"/g, '').trim();
+  // Ensure Master Video is active, point videoLogoImage to the crisp 1920x1080 transparent PNG,
+  // and toggle videoLogo off->on so VirtualDJ reloads the new graphic immediately!
+  await runVdjBestEffort(params.networkUrl, [
+    'video on',
+    'setting "videoLogo" 0',
+    `setting "videoLogoImage" "${safePath}"`,
+    'setting "videoLogoSize" 100',
+    'setting "videoLogoPosition" 0',
+  ]);
+  await new Promise((r) => setTimeout(r, 90));
+  await executeVirtualDjScript(params.networkUrl, 'setting "videoLogo" 1');
+
+  return { ok: true, overlayPath, visible: true };
 }
 
 /**

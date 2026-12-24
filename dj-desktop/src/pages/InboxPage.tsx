@@ -27,8 +27,9 @@ interface InboxPageProps {
   pendingRequests: ResolvedRequest[];
   singerFairness: Record<string, SingerFairnessInfo>;
   isConnected: boolean;
+  vdjLiveConnected: boolean;
   downloadingReqId: string | null;
-  onApprove: (req: ResolvedRequest) => Promise<void>;
+  onApprove: (req: ResolvedRequest, options?: { forceHostDuet?: boolean }) => Promise<void>;
   onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
   onBlockGuest: (
     req: ResolvedRequest,
@@ -49,6 +50,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   pendingRequests,
   singerFairness,
   isConnected,
+  vdjLiveConnected,
   downloadingReqId,
   onApprove,
   onDecline,
@@ -195,9 +197,36 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 
                 <div className="singer-row">
                   <Mic2 size={14} className="text-accent" />
-                  <strong>{req.singerName}</strong>
+                  <strong>
+                    {req.duetPartnerName
+                      ? `${req.singerName} & ${req.duetPartnerName}`
+                      : req.singerName}
+                  </strong>
                   {req.notes ? <span className="note-chip">&ldquo;{req.notes}&rdquo;</span> : null}
                 </div>
+
+                {req.seekingDuet && !req.duetPartnerName ? (
+                  <div
+                    className="muted-xs"
+                    style={{
+                      marginTop: 6,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(56, 189, 248, 0.1)',
+                      border: '1px solid rgba(56, 189, 248, 0.28)',
+                      color: '#bae6fd',
+                    }}
+                  >
+                    🤝 Held until a{' '}
+                    {req.duetPreference === 'male'
+                      ? 'male'
+                      : req.duetPreference === 'female'
+                        ? 'female'
+                        : 'duet'}{' '}
+                    partner joins — once matched, it auto-pushes straight to VirtualDJ! (Or click{' '}
+                    <strong>Queue Myself (Host Duet)</strong> below.)
+                  </div>
+                ) : null}
 
                 {hasLocal ? (
                   <div className="local-file-strip">
@@ -296,20 +325,37 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                   </div>
                 ) : (
                   <div className="request-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onApprove(req)}
-                    >
-                      <CheckCircle2 size={15} /> Approve
-                    </button>
+                    {req.seekingDuet && !req.duetPartnerName ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onApprove(req, { forceHostDuet: true })}
+                        title="Override duet hold and push straight into the queue (e.g. Host singing duet with them!)"
+                      >
+                        <CheckCircle2 size={15} /> Queue Myself (Host Duet)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onApprove(req)}
+                        title={
+                          hasLocal && vdjLiveConnected
+                            ? 'Approves and pushes straight into VirtualDJ Karaoke Queue!'
+                            : 'Approve request into queue'
+                        }
+                      >
+                        <CheckCircle2 size={15} />{' '}
+                        {hasLocal && vdjLiveConnected ? 'Approve → VDJ' : 'Approve'}
+                      </button>
+                    )}
                     {!hasLocal && req.youtubeUrl ? (
                       <button
                         type="button"
                         className="btn btn-amber btn-sm"
                         disabled={downloadingReqId === req.id}
                         onClick={() => onQuickDownload(req)}
-                        title="Download guest's YouTube karaoke link straight into VirtualDJ folder"
+                        title="Downloads YouTube karaoke MP4 and auto-approves into VirtualDJ!"
                       >
                         {downloadingReqId === req.id ? (
                           <>
@@ -317,7 +363,12 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                           </>
                         ) : (
                           <>
-                            <DownloadCloud size={15} /> Download for VDJ
+                            <DownloadCloud size={15} />{' '}
+                            {req.seekingDuet && !req.duetPartnerName
+                              ? 'Pre-Download Track'
+                              : vdjLiveConnected
+                                ? 'Download & Queue → VDJ'
+                                : 'Download for VDJ'}
                           </>
                         )}
                       </button>

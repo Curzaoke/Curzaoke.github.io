@@ -10,7 +10,7 @@ import type {
 import type { DjSettings, StoredLibraryIndex } from './store';
 import type { ScanResult } from './scanner';
 import type { BoothPollResponse } from './cloudClient';
-import type { VdjDecksState, VdjOverlayTheme, VdjQueueTrack } from './virtualDj';
+import type { VdjBannerFont, VdjDecksState, VdjOverlayTheme, VdjQueueTrack } from './virtualDj';
 import type { YtDlpStatus } from './ytdlpManager';
 import type { AppUpdateInfo } from './autoUpdater';
 
@@ -127,6 +127,19 @@ export interface KaraokeDesktopApi {
     tagline?: string;
     upNext?: string;
   }) => Promise<{ ok: boolean; enabled: boolean; cornerPath: string }>;
+  setVdjStageOverlay: (payload: {
+    showQr: boolean;
+    bannerText: string;
+    theme?: VdjOverlayTheme;
+    fontStyle?: VdjBannerFont;
+    djName?: string;
+    guestUrlDisplay?: string;
+    qrDataUrl?: string;
+    pin?: string;
+    pinRequired?: boolean;
+    headline?: string;
+    tagline?: string;
+  }) => Promise<{ ok: boolean; overlayPath: string; visible: boolean }>;
   getVdjDecksState: () => Promise<VdjDecksState>;
   startVdjSimulator: () => Promise<{ running: boolean; url: string }>;
   installVdjFolderPack: () => Promise<{
@@ -237,6 +250,7 @@ const api: KaraokeDesktopApi = {
   flashVdjVideoText: (message, options) =>
     ipcRenderer.invoke('vdj:flashVideoText', message, options),
   setVdjQrLogo: (payload) => ipcRenderer.invoke('vdj:setQrLogo', payload),
+  setVdjStageOverlay: (payload) => ipcRenderer.invoke('vdj:setStageOverlay', payload),
   getVdjDecksState: () => ipcRenderer.invoke('vdj:getDecksState'),
   startVdjSimulator: () => ipcRenderer.invoke('vdj:startSimulator'),
   installVdjFolderPack: () => ipcRenderer.invoke('vdj:installFolderPack'),
