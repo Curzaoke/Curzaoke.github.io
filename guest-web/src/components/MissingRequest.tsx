@@ -184,10 +184,38 @@ export const MissingRequest: React.FC<MissingRequestProps> = ({
       setSnippetEnded(false);
       setPlayingVideoId(item.videoId);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      // If YouTube asks for sign-in / bot check, automatically play the instant ad-free song sample instead!
+      try {
+        const cleaned = cleanYouTubeKaraokeTitle(item.title, item.channel);
+        const q = `${cleaned.artist} ${cleaned.title}`.trim() || item.title;
+        const sample = await fetchAdFreePreview(gigId, q, cleaned.artist, cleaned.title);
+        if (sample.previewUrl) {
+          const audio = new Audio(sample.previewUrl);
+          audioRef.current = audio;
+          audio.ontimeupdate = () => {
+            if (audio.duration > 0) {
+              setAudioProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+            }
+          };
+          audio.onended = () => {
+            setAudioPlayingId(null);
+            setAudioProgress(0);
+          };
+          await audio.play();
+          setAudioPlayingId(item.videoId);
+          setPreviewNotice(
+            'Playing 30s song sample (YouTube limited this karaoke clip) — you can still tap Request!'
+          );
+          return;
+        }
+      } catch {
+        // fall through to clean message below
+      }
       setPreviewNotice(
-        err instanceof Error
-          ? err.message
-          : 'Could not load 20s karaoke clip — tap the YouTube icon or tap Request!'
+        /sign in|bot|login/i.test(msg)
+          ? 'YouTube asked for sign-in on this clip — tap the song sample or tap Request to send it to the DJ!'
+          : msg || 'Could not load 20s karaoke clip — tap the YouTube icon or tap Request!'
       );
     } finally {
       setLoadingPreviewId(null);

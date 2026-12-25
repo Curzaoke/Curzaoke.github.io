@@ -2281,9 +2281,9 @@ export default {
           if (updated) {
             if (status === 'playing' && (existing.status !== 'playing' || djNote !== existing.dj_note)) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: `Curzaoke — Your turn on stage, ${updated.singer_name}`,
-                body: `"${updated.song_title}"${updated.artist ? ' by ' + updated.artist : ''} is ready at the mic. Tap On My Way to let the DJ know.`,
-                tag: 'curzaoke-stage-alert',
+                title: 'Curzaoke',
+                body: `${updated.singer_name}, you are up on stage with "${updated.song_title}".`,
+                tag: `curzaoke-${updated.id}-now`,
                 url: './?tab=mine',
                 mode: 'now',
                 requestId: updated.id,
@@ -2296,9 +2296,9 @@ export default {
               djNote !== existing.dj_note
             ) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: `Curzaoke — You're up next, ${updated.singer_name}`,
-                body: `"${updated.song_title}" is coming up right after this song. Tap On My Way when you are ready.`,
-                tag: 'curzaoke-stage-alert',
+                title: 'Curzaoke',
+                body: `${updated.singer_name}, "${updated.song_title}" is coming up next.`,
+                tag: `curzaoke-${updated.id}-next`,
                 url: './?tab=mine',
                 mode: 'next',
                 requestId: updated.id,
@@ -2311,9 +2311,9 @@ export default {
               !existing.dj_note.startsWith('MISSED_STAGE::')
             ) {
               pushResult = await notifyGuestWebPush(env, gigId, updated.guest_uid, {
-                title: 'Curzaoke — Missed your turn on stage',
-                body: `Still want to sing "${updated.song_title}"? Open Curzaoke to re-request it.`,
-                tag: 'curzaoke-stage-alert',
+                title: 'Curzaoke',
+                body: `${updated.singer_name}, we moved past "${updated.song_title}" for now.`,
+                tag: `curzaoke-${updated.id}-missed`,
                 url: './?tab=mine',
                 mode: 'missed',
                 requestId: updated.id,

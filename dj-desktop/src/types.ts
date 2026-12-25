@@ -24,6 +24,8 @@ export interface DjSettings {
   vdjDocsDir: string;
   vdjNetworkUrl: string;
   vdjAutoCallEnabled: boolean;
+  ytCookiesBrowser: '' | 'firefox' | 'edge' | 'chrome' | 'brave';
+  ytCookiesFile: string;
   hasDjAdminKey?: boolean;
 }
 
@@ -109,6 +111,7 @@ export interface KaraokeDesktopApi {
   getLibraryIndex: () => Promise<StoredLibraryIndex>;
   pickFolder: () => Promise<string | null>;
   pickTrackFile: () => Promise<string | null>;
+  pickCookiesFile: () => Promise<string | null>;
   scanLibrary: (folders?: string[]) => Promise<ScanResult>;
   exportCatalog: () => Promise<{ canceled: boolean; filePath?: string; totalTracks?: number }>;
   publishCloud: () => Promise<{
@@ -165,7 +168,12 @@ export interface KaraokeDesktopApi {
     url: string;
     artist: string;
     title: string;
-  }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
+  }) => Promise<{
+    exitCode: number;
+    createdFilePath: string | null;
+    errorDetail?: string;
+    resolvedOutputDir?: string;
+  }>;
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
   onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;

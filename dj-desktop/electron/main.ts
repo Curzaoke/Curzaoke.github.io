@@ -1095,6 +1095,15 @@ function registerIpcHandlers(): void {
     return res.filePaths[0];
   });
 
+  ipcMain.handle('dialog:pickCookiesFile', async () => {
+    const res = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Cookies Text File', extensions: ['txt'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+
   ipcMain.handle('dialog:pickTrackFile', async () => {
     const res = await dialog.showOpenDialog({
       properties: ['openFile'],

@@ -39,17 +39,19 @@ self.addEventListener('push', (event) => {
         ]
       : [{ action: 'open_queue', title: 'Open Curzaoke' }];
 
+  const notifTag =
+    data.requestId && data.mode
+      ? `curzaoke-${data.requestId}-${data.mode}`
+      : data.tag || `curzaoke-${Date.now()}`;
+
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
       icon: './icon-maskable-512.png',
       badge: './icon-192.png',
-      tag: data.tag || 'curzaoke-stage-alert',
-      renotify: true,
-      requireInteraction: data.mode === 'now',
+      tag: notifTag,
       silent: false,
-      /* Signature Curzaoke "da-da-DAAA!" stage pulse */
-      vibrate: [120, 60, 120, 60, 320],
+      vibrate: [100, 50, 100],
       actions,
       data,
     })
@@ -74,15 +76,6 @@ self.addEventListener('notificationclick', (event) => {
       '/on-my-way?gig=' +
       encodeURIComponent(d.gigId || 'main');
 
-    const ackTitle =
-      reply === 'need_minute'
-        ? 'Curzaoke — Told the DJ (1 min)'
-        : 'Curzaoke — DJ notified';
-    const ackBody =
-      reply === 'need_minute'
-        ? 'Grab your drink and head towards the stage — your 1-minute timer is running.'
-        : 'Your 60-second stage timer has started. See you at the mic.';
-
     event.waitUntil(
       fetch(endpoint, {
         method: 'POST',
@@ -93,15 +86,6 @@ self.addEventListener('notificationclick', (event) => {
         body: JSON.stringify({ reply }),
       })
         .catch(() => {})
-        .then(() =>
-          self.registration.showNotification(ackTitle, {
-            body: ackBody,
-            icon: './icon-maskable-512.png',
-            badge: './icon-192.png',
-            tag: 'curzaoke-quick-reply-ack',
-            silent: true,
-          })
-        )
         .then(() => openOrFocusClient(d.url || './?tab=mine'))
     );
     return;

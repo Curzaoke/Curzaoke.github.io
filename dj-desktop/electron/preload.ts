@@ -28,6 +28,7 @@ export interface KaraokeDesktopApi {
   getLibraryIndex: () => Promise<StoredLibraryIndex>;
   pickFolder: () => Promise<string | null>;
   pickTrackFile: () => Promise<string | null>;
+  pickCookiesFile: () => Promise<string | null>;
   scanLibrary: (folders?: string[]) => Promise<ScanResult & { scannedAt: string }>;
   exportCatalog: () => Promise<{ canceled: boolean; filePath?: string; totalTracks?: number }>;
   publishCloud: () => Promise<{
@@ -84,7 +85,12 @@ export interface KaraokeDesktopApi {
     url: string;
     artist: string;
     title: string;
-  }) => Promise<{ exitCode: number; createdFilePath: string | null }>;
+  }) => Promise<{
+    exitCode: number;
+    createdFilePath: string | null;
+    errorDetail?: string;
+    resolvedOutputDir?: string;
+  }>;
   onHookLog: (cb: (data: { requestId: string; line: string }) => void) => () => void;
   onAutoSynced: (cb: (data: AutoSyncEvent) => void) => () => void;
   startDrag: (filePath: string) => void;
@@ -211,6 +217,7 @@ const api: KaraokeDesktopApi = {
   getLibraryIndex: () => ipcRenderer.invoke('library:getIndex'),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   pickTrackFile: () => ipcRenderer.invoke('dialog:pickTrackFile'),
+  pickCookiesFile: () => ipcRenderer.invoke('dialog:pickCookiesFile'),
   scanLibrary: (folders) => ipcRenderer.invoke('library:scan', folders),
   exportCatalog: () => ipcRenderer.invoke('library:exportCatalog'),
   publishCloud: () => ipcRenderer.invoke('library:publishCloud'),

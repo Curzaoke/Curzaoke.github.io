@@ -133,8 +133,32 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
       setPreviewElapsed(0);
       setPreviewEnded(false);
     } catch (err) {
+      // Graceful fallback: if YouTube asks to sign in / bot-check, play the instant ad-free song sample instead!
+      const msg = err instanceof Error ? err.message : '';
+      try {
+        const cleaned = cleanYouTubeKaraokeTitle(item.title, item.channel);
+        const q = `${cleaned.artist} ${cleaned.title}`.trim() || item.title;
+        const fallback = await window.karaokeApi.lookupAdFreePreview(q);
+        if (fallback.previewUrl) {
+          setPreviewStartSec(0);
+          setPreviewStreamUrl(fallback.previewUrl);
+          setPreviewId(item.videoId);
+          setPreviewElapsed(0);
+          setPreviewEnded(false);
+          if (/sign in|bot|login/i.test(msg)) {
+            onNotify(
+              'Playing ad-free song sample (YouTube asked for sign-in — set YouTube Sign-In Helper in Settings for direct karaoke clips).'
+            );
+          }
+          return;
+        }
+      } catch {
+        // show error below
+      }
       setYtError(
-        err instanceof Error ? err.message : 'Could not preview video — check yt-dlp in Settings.'
+        /sign in|bot|login/i.test(msg)
+          ? 'YouTube asked to sign in to confirm you are not a bot — choose Firefox (or a cookies.txt file) in Settings → YouTube Sign-In Helper.'
+          : msg || 'Could not preview video — check yt-dlp in Settings.'
       );
     } finally {
       setLoadingPreviewId(null);
@@ -167,7 +191,11 @@ export const DjSearchPage: React.FC<DjSearchPageProps> = ({
           singerName: walkupSinger.trim() || undefined,
         });
       } else {
-        setYtError(`Download exited with code ${res.exitCode}. Check yt-dlp status in Settings.`);
+        setYtError(
+          res.errorDetail
+            ? res.errorDetail
+            : `Download exited with code ${res.exitCode}. Check yt-dlp status & download folder in Settings.`
+        );
       }
     } catch (err) {
       setYtError(err instanceof Error ? err.message : 'Download failed.');

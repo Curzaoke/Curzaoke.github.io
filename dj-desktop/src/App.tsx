@@ -1429,6 +1429,21 @@ export const App: React.FC = () => {
       };
       setSourcedFileByReq((prev) => ({ ...prev, [localReq.id]: meta.filePath }));
       setLocalTestRequests((prev) => [...prev, localReq]);
+      if (settings?.vdjNetworkUrl?.trim()) {
+        try {
+          await window.karaokeApi.sendTrackToVdj({
+            id: localReq.id,
+            singerName: meta.singerName,
+            artist: meta.artist,
+            songTitle: meta.title,
+            filePath: meta.filePath,
+          });
+          notify(`🎤 Saved "${meta.title}" & sent (${meta.singerName}) straight to VirtualDJ Karaoke!`);
+          return;
+        } catch {
+          // fallback toast
+        }
+      }
       notify(`Saved "${meta.title}" & queued for ${meta.singerName}!`);
     } else {
       notify(`Saved "${meta.title}" straight into your VirtualDJ folder!`);
@@ -1470,7 +1485,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.2.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.2.1</span>
           </span>
           {!vdjDockActive ? (
             <>

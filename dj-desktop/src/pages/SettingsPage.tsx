@@ -89,6 +89,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vdjAutoCallEnabled, setVdjAutoCallEnabled] = useState(
     settings.vdjAutoCallEnabled !== false
   );
+  const [ytCookiesBrowser, setYtCookiesBrowser] = useState<
+    '' | 'firefox' | 'edge' | 'chrome' | 'brave'
+  >(settings.ytCookiesBrowser || '');
+  const [ytCookiesFile, setYtCookiesFile] = useState(settings.ytCookiesFile || '');
   const [vdjTestStatus, setVdjTestStatus] = useState('');
 
   // Closed / Next Show Promo Card state (synced directly to live Curzaoke app!)
@@ -146,6 +150,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       vdjDocsDir: vdjDocsDir.trim(),
       vdjNetworkUrl: vdjNetworkUrl.trim(),
       vdjAutoCallEnabled,
+      ytCookiesBrowser,
+      ytCookiesFile: ytCookiesFile.trim(),
     });
 
     if (djKeyInput.trim()) {
@@ -390,6 +396,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             </div>
 
+            <label className="field">
+              <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
+              <div className="inline-form">
+                <select
+                  value={ytCookiesBrowser}
+                  onChange={(e) =>
+                    setYtCookiesBrowser(
+                      e.target.value as '' | 'firefox' | 'edge' | 'chrome' | 'brave'
+                    )
+                  }
+                >
+                  <option value="">Off (Default — no browser login)</option>
+                  <option value="firefox">Firefox (Recommended — works while open)</option>
+                  <option value="edge">Microsoft Edge (close Edge first)</option>
+                  <option value="chrome">Google Chrome (close Chrome first)</option>
+                  <option value="brave">Brave (close Brave first)</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    const f = await window.karaokeApi.pickCookiesFile();
+                    if (f) setYtCookiesFile(f);
+                  }}
+                >
+                  <FolderOpen size={14} /> cookies.txt
+                </button>
+                {ytCookiesFile ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setYtCookiesFile('')}
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+              <span className="muted-xs">
+                {ytCookiesFile
+                  ? `Using custom cookies file: ${ytCookiesFile}`
+                  : 'If YouTube asks to sign in on previews or downloads, sign into YouTube in Firefox once and select Firefox here.'}
+              </span>
+            </label>
+
             <div className="control-card">
               <div>
                 <div className="label-inline">
@@ -420,6 +470,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 )}
               </button>
             </div>
+
+            <label className="field">
+              <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
+              <div className="inline-form">
+                <select
+                  value={ytCookiesBrowser}
+                  onChange={(e) =>
+                    setYtCookiesBrowser(
+                      e.target.value as '' | 'firefox' | 'edge' | 'chrome' | 'brave'
+                    )
+                  }
+                >
+                  <option value="">Off (Default — no browser login)</option>
+                  <option value="firefox">Firefox (Recommended — works while open)</option>
+                  <option value="edge">Microsoft Edge (close Edge first)</option>
+                  <option value="chrome">Google Chrome (close Chrome first)</option>
+                  <option value="brave">Brave (close Brave first)</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    const f = await window.karaokeApi.pickCookiesFile();
+                    if (f) setYtCookiesFile(f);
+                  }}
+                >
+                  <FolderOpen size={14} /> cookies.txt
+                </button>
+                {ytCookiesFile ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setYtCookiesFile('')}
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+              <span className="muted-xs">
+                {ytCookiesFile
+                  ? `Using custom cookies file: ${ytCookiesFile}`
+                  : 'If YouTube asks to sign in on previews or downloads, sign into YouTube in Firefox once and select Firefox here.'}
+              </span>
+            </label>
 
             <label className="field">
               <span>VirtualDJ Network Control (Optional 1-Click Send)</span>

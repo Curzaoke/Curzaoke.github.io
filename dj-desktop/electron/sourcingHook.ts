@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { app } from 'electron';
 import {
   checkYtDlpStatus,
   ensureElectronNodeShim,
@@ -11,6 +12,7 @@ import {
   fetchFastKaraokeAudioBuffer,
   getLocalProxyKaraokeAudioUrl,
 } from './fastAudioPreview';
+import { loadSettings } from './store';
 
 export interface RunHookParams {
   commandTemplate: string;
@@ -25,6 +27,50 @@ export interface RunHookParams {
 export interface RunHookResult {
   exitCode: number;
   createdFilePath: string | null;
+  errorDetail?: string;
+  resolvedOutputDir?: string;
+}
+
+function getYtDlpCookieArgs(): string[] {
+  const s = loadSettings();
+  if (s.ytCookiesFile && s.ytCookiesFile.trim()) {
+    return ['--cookies', s.ytCookiesFile.trim()];
+  }
+  if (s.ytCookiesBrowser) {
+    return ['--cookies-from-browser', s.ytCookiesBrowser];
+  }
+  return [];
+}
+
+async function resolveWritableOutputDir(preferred: string): Promise<{ dir: string; fellBack: boolean }> {
+  const tryWrite = async (dir: string): Promise<boolean> => {
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      const probe = path.join(dir, `.curzaoke-write-probe-${Date.now()}`);
+      await fs.writeFile(probe, 'ok', 'utf8');
+      await fs.unlink(probe).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (preferred && (await tryWrite(preferred))) {
+    return { dir: preferred, fellBack: false };
+  }
+
+  // Fallback 1: %LOCALAPPDATA%\VirtualDJ\Curzaoke Requests (outside OneDrive!)
+  const localAppData =
+    process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+  const localVdjReq = path.join(localAppData, 'VirtualDJ', 'Curzaoke Requests');
+  if (await tryWrite(localVdjReq)) {
+    return { dir: localVdjReq, fellBack: true };
+  }
+
+  // Fallback 2: userData\Curzaoke Requests (always writable)
+  const appReq = path.join(app.getPath('userData'), 'Curzaoke Requests');
+  await fs.mkdir(appReq, { recursive: true });
+  return { dir: appReq, fellBack: true };
 }
 
 export function sanitizeWindowsFilename(value: string): string {
@@ -155,6 +201,7 @@ export async function getDirectKaraokeStreamUrl(
         '--no-playlist',
         '--js-runtimes',
         `node:${nodeShim}`,
+        ...getYtDlpCookieArgs(),
         '-f',
         '140/139/18/ba[ext=m4a]/ba/b',
         '--print',
@@ -263,6 +310,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
           '--no-playlist',
           '--js-runtimes',
           `node:${nodeShim}`,
+          ...getYtDlpCookieArgs(),
           '-f',
           '18/b[ext=mp4]/b',
           '--max-filesize',
@@ -289,7 +337,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
 
 export async function runConfigurableSourcingHook(params: RunHookParams): Promise<RunHookResult> {
   const { commandTemplate, url, artist, title, onLog } = params;
-  const outputDir =
+  const preferredDir =
     params.outputDir.trim() || path.join(getDefaultVirtualDjDir(), 'Curzaoke Requests');
 
   if (!commandTemplate.trim()) {
@@ -299,7 +347,12 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     throw new Error('Hook only accepts valid https://youtube.com or https://youtu.be URLs.');
   }
 
-  await fs.mkdir(outputDir, { recursive: true });
+  const { dir: outputDir, fellBack } = await resolveWritableOutputDir(preferredDir);
+  if (fellBack) {
+    onLog(
+      `Note: "${preferredDir}" was blocked by Windows/OneDrive — saving cleanly to "${outputDir}" instead!\n`
+    );
+  }
 
   const safeArtist = sanitizeWindowsFilename(artist || 'Karaoke');
   const safeTitle = sanitizeWindowsFilename(title || 'Track');
@@ -353,12 +406,14 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     const nodeShim = await ensureElectronNodeShim();
     const outTemplate = path.join(outputDir, `${safeName}.%(ext)s`);
 
-    // Always use verified Windows OS cert store + built-in Electron Node JS runtime!
+    // Always use verified Windows OS cert store + built-in Electron Node JS runtime + optional user YouTube login cookies!
     const args: string[] = [
       '--compat-options',
       'no-certifi',
+      '--no-playlist',
       '--js-runtimes',
       `node:${nodeShim}`,
+      ...getYtDlpCookieArgs(),
     ];
 
     if (ytdlpStatus.hasFfmpeg) {
@@ -390,6 +445,18 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
   const [executable, ...args] = resolvedTokens;
   onLog(`> ${path.basename(executable)} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}\n`);
 
+  const errorLines: string[] = [];
+  const captureLog = (chunk: Buffer) => {
+    const text = chunk.toString('utf8');
+    onLog(text);
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (/^ERROR:/i.test(trimmed) || /Sign in to confirm|Permission denied|EPERM|Could not copy Chrome cookie/i.test(trimmed)) {
+        errorLines.push(trimmed);
+      }
+    }
+  };
+
   const exitCode = await new Promise<number>((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd: outputDir,
@@ -397,8 +464,8 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
       windowsHide: true,
     });
 
-    child.stdout.on('data', (chunk: Buffer) => onLog(chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => onLog(chunk.toString('utf8')));
+    child.stdout.on('data', captureLog);
+    child.stderr.on('data', captureLog);
     child.on('error', (err) => {
       reject(
         new Error(
@@ -425,9 +492,40 @@ export async function runConfigurableSourcingHook(params: RunHookParams): Promis
     }
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
     createdFilePath = candidates[0]?.fullPath ?? null;
+
+    // If the file ALREADY existed before this run (e.g. re-downloaded same song), locate it cleanly!
+    if (!createdFilePath && exitCode === 0) {
+      const expectedPrefix = safeName.toLowerCase();
+      for (const f of afterList) {
+        if (f.endsWith('.part') || f.endsWith('.ytdl')) continue;
+        const stem = path.basename(f, path.extname(f)).toLowerCase();
+        if (stem === expectedPrefix) {
+          const fullPath = path.join(outputDir, f);
+          const st = await fs.stat(fullPath);
+          if (st.isFile() && st.size > 50_000) {
+            createdFilePath = fullPath;
+            break;
+          }
+        }
+      }
+    }
   } catch {
     // ignore
   }
 
-  return { exitCode, createdFilePath };
+  let errorDetail = errorLines[errorLines.length - 1] || '';
+  if (/Sign in to confirm/i.test(errorDetail)) {
+    errorDetail =
+      'YouTube asked to sign in to confirm you are not a bot — pick Firefox (or a cookies.txt file) under Settings → YouTube Sign-In Helper!';
+  } else if (/Could not copy .* cookie database/i.test(errorDetail)) {
+    errorDetail =
+      'Chrome/Edge locked its cookies while open — close that browser once, or switch YouTube Sign-In Helper to Firefox in Settings.';
+  }
+
+  return {
+    exitCode,
+    createdFilePath,
+    errorDetail: errorDetail || undefined,
+    resolvedOutputDir: outputDir,
+  };
 }
