@@ -30,6 +30,7 @@ interface MyRequestsProps {
   onSendTestAlert: () => Promise<void>;
   onInstallPwa: () => Promise<void>;
   onCancel: (requestId: string) => Promise<void>;
+  onChangeSong: (requestId: string) => Promise<void>;
   onReRequest: (req: SongRequestDoc) => Promise<void>;
 }
 
@@ -86,6 +87,7 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
   onSendTestAlert,
   onInstallPwa,
   onCancel,
+  onChangeSong,
   onReRequest,
 }) => {
   const alertCard = (
@@ -248,14 +250,26 @@ export const MyRequests: React.FC<MyRequestsProps> = ({
                   </span>
                 ) : null}
               </div>
-              {req.status === 'pending' && req.id ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() => onCancel(req.id!)}
-                >
-                  <Trash2 size={13} /> Cancel
-                </button>
+              {(req.status === 'pending' || req.status === 'approved') && req.id ? (
+                <div className="btn-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => onChangeSong(req.id!)}
+                    title="Cancel this pick and choose a different song"
+                  >
+                    <RotateCcw size={12} /> Change Song
+                  </button>
+                  {req.status === 'pending' ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => onCancel(req.id!)}
+                    >
+                      <Trash2 size={13} /> Cancel
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
 

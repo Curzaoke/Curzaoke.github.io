@@ -1039,9 +1039,10 @@ code,
   pointer-events: none;
 }
 
+.inline-form .search-input input,
 .search-input input {
   width: 100%;
-  padding: 10px 12px 10px 36px;
+  padding: 10px 12px 10px 38px !important;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(11, 17, 34, 0.9);
@@ -1522,28 +1523,90 @@ code,
 }
 
 .kpi-chip {
-  background: rgba(11, 17, 36, 0.8);
+  background: rgba(11, 17, 36, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 13px;
-  padding: 10px 14px;
+  border-radius: 10px;
+  padding: 6px 12px;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   backdrop-filter: blur(12px);
 }
 
 .kpi-label {
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
 }
 
 .kpi-chip strong {
   font-family: 'Outfit', 'Inter', sans-serif;
-  font-size: 1.02rem;
+  font-size: 0.9rem;
   font-weight: 800;
+}
+
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  background: rgba(11, 17, 36, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 13px;
+}
+
+.settings-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.settings-tab-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.settings-tab-btn.active {
+  color: #050814;
+  background: linear-gradient(135deg, #f3dc85, #d4a62e);
+  box-shadow: 0 4px 14px rgba(212, 175, 55, 0.3);
+}
+
+.swap-drawer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(7, 12, 28, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.swap-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.8rem;
 }
 
 /* TubeChop 20s Ad-Free Karaoke Video Snippet Player */

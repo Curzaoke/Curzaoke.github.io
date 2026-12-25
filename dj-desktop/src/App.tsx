@@ -278,6 +278,33 @@ export const App: React.FC = () => {
                     : 'Heading to the mic (60s timer)',
                 })
                 .catch(() => {});
+
+              // LIVE VDJ COMMENT MESSAGE BOARD: update the loaded Deck's Comment inside VirtualDJ in real time!
+              if (settings.vdjNetworkUrl?.trim() && deckTrackersRef.current) {
+                const timeTag = new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                const liveStatusText = isNeedMin
+                  ? `⏰ NEEDS 1 MIN (${timeTag}) • ${gr.singerName}`
+                  : `🚶 ON MY WAY (${timeTag}) • ${gr.singerName}`;
+                for (const dNum of [1, 2] as const) {
+                  const slot = deckTrackersRef.current[dNum];
+                  if (
+                    slot.reqId === gr.id ||
+                    (slot.singerName &&
+                      slot.singerName.toLowerCase() === gr.singerName.toLowerCase())
+                  ) {
+                    window.karaokeApi
+                      .setVdjDeckComment({
+                        deck: dNum,
+                        comment: liveStatusText,
+                        singerName: gr.singerName,
+                      })
+                      .catch(() => {});
+                  }
+                }
+              }
             }
           }
         }
@@ -1024,6 +1051,16 @@ export const App: React.FC = () => {
     }
     try {
       await window.karaokeApi.loadTrackToVdjDeck({ deck, filePath: req.localFilePath });
+      // Also write live Singer + Booth Fairness note straight into VirtualDJ's Deck Comment box!
+      window.karaokeApi
+        .setVdjDeckComment({
+          deck,
+          comment: buildVdjBoothComment(req),
+          singerName: req.duetPartnerName
+            ? `${req.singerName} & ${req.duetPartnerName}`
+            : req.singerName,
+        })
+        .catch(() => {});
       const deckLetter = deck === 1 ? 'A' : 'B';
       const otherDeck: 1 | 2 = deck === 1 ? 2 : 1;
       const otherPlaying = Boolean(deckTrackersRef.current?.[otherDeck]?.isMoving);
@@ -1082,6 +1119,87 @@ export const App: React.FC = () => {
       return;
     }
     await handleLoadToVdjDeck(nextReq, targetDeck);
+  };
+
+  const handleSwapTrack = async (req: ResolvedRequest, replacement: LocalTrack) => {
+    setSourcedFileByReq((prev) => ({ ...prev, [req.id]: replacement.filePath }));
+    await mutateRequest(req, {
+      inLibrary: true,
+      trackId: replacement.id,
+      djNote: `SWAPPED::Switched to "${replacement.title}" (${replacement.brand || 'Alternate version'})`,
+    }).catch(() => {});
+
+    let targetDeck: 1 | 2 | null = null;
+    if (deckTrackersRef.current) {
+      if (deckTrackersRef.current[1].reqId === req.id) targetDeck = 1;
+      else if (deckTrackersRef.current[2].reqId === req.id) targetDeck = 2;
+      else if (req.status === 'playing') {
+        targetDeck = !deckTrackersRef.current[1].isMoving ? 1 : 2;
+      }
+    }
+
+    if (targetDeck && settings?.vdjNetworkUrl?.trim()) {
+      if (deckTrackersRef.current) {
+        deckTrackersRef.current[targetDeck].filePath = replacement.filePath
+          .trim()
+          .toLowerCase()
+          .replace(/\//g, '\\');
+        deckTrackersRef.current[targetDeck].songTitle = replacement.title;
+      }
+      await window.karaokeApi
+        .loadTrackToVdjDeck({ deck: targetDeck, filePath: replacement.filePath })
+        .catch(() => {});
+      await window.karaokeApi
+        .setVdjDeckComment({
+          deck: targetDeck,
+          comment: `🔄 SWAPPED TRACK • ${buildVdjBoothComment(req)}`,
+          singerName: req.singerName,
+        })
+        .catch(() => {});
+      notify(
+        `🔄 Swapped ${req.singerName} to "${replacement.title}" straight onto Deck ${
+          targetDeck === 1 ? 'A' : 'B'
+        }!`
+      );
+      return;
+    }
+
+    notify(`🔄 Swapped ${req.singerName} to "${replacement.title}"!`);
+  };
+
+  const handleExportThemePack = async () => {
+    if (!settings) return;
+    try {
+      const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
+        .trim()
+        .replace(/\/+$/, '');
+      const params = new URLSearchParams();
+      if (settings.gigId && settings.gigId !== 'main') params.set('gig', settings.gigId);
+      if (settings.includePinInQr && gig?.pinRequired && currentPin) params.set('pin', currentPin);
+      const qs = params.toString();
+      const targetUrl = qs ? `${baseGuestUrl}?${qs}` : baseGuestUrl;
+      const qrDataUrl = await QRCode.toDataURL(targetUrl || 'https://curzaoke.github.io', {
+        width: 480,
+        margin: 2,
+        color: { dark: '#050814', light: '#ffffff' },
+      });
+      const res = await window.karaokeApi.exportVdjThemePack({
+        djName: settings.djName,
+        venueName: gig?.venueName || settings.venueName,
+        guestUrlDisplay: baseGuestUrl || 'curzaoke.github.io',
+        qrDataUrl,
+        pin: currentPin,
+        pinRequired: Boolean(gig?.pinRequired),
+      });
+      notify(
+        `🎨 Installed 4 Curzaoke 1080p Stage Themes into ${res.themesDir}! Point VirtualDJ Karaoke Background to this folder.`
+      );
+      if (res.files[0]) {
+        await window.karaokeApi.revealFile(res.files[0]);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not export VirtualDJ Theme Pack.');
+    }
   };
 
   const handleResetGig = async (closeRequests: boolean) => {
@@ -1475,6 +1593,19 @@ export const App: React.FC = () => {
             };
             trackers[num] = nextSlot;
 
+            // Keep VirtualDJ's Deck Comment updated as a live booth message board whenever a singer loads!
+            if (matched && settings.vdjNetworkUrl?.trim()) {
+              window.karaokeApi
+                .setVdjDeckComment({
+                  deck: num,
+                  comment: buildVdjBoothComment(matched),
+                  singerName: matched.duetPartnerName
+                    ? `${matched.singerName} & ${matched.duetPartnerName}`
+                    : matched.singerName,
+                })
+                .catch(() => {});
+            }
+
             if (autoOn && matched && !nextSlot.stageCalled) {
               const otherDeckPlaying =
                 otherSlot.isMoving || deckSnapMap[otherNum].isAudible;
@@ -1680,7 +1811,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.3.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.4.0</span>
           </span>
           {!vdjDockActive ? (
             <>
@@ -2049,6 +2180,7 @@ export const App: React.FC = () => {
 
           {nav === 'queue' ? (
             <QueuePage
+              tracks={tracks}
               activeQueue={activeQueue}
               historyRequests={historyRequests}
               blockedGuests={blockedGuests}
@@ -2066,6 +2198,7 @@ export const App: React.FC = () => {
               }}
               onChangeVdjQueueTarget={(target) => handleSaveSettings({ vdjQueueTarget: target })}
               onLoadNextFreeDeck={handleLoadNextFreeDeck}
+              onSwapTrack={handleSwapTrack}
               onToggleVdjAutoCall={() =>
                 handleSaveSettings({ vdjAutoCallEnabled: settings.vdjAutoCallEnabled === false })
               }
@@ -2143,6 +2276,7 @@ export const App: React.FC = () => {
               onInstallAppUpdate={handleInstallAppUpdate}
               onInstallYtDlp={handleInstallYtDlp}
               onLaunchSimulator={handleLaunchVdjSimulator}
+              onExportThemePack={handleExportThemePack}
               onSaveSettings={handleSaveSettings}
               onSavePromo={(promo) => handleUpdateGigControls({ promo })}
               onSaveDjAdminKey={handleSaveDjAdminKey}

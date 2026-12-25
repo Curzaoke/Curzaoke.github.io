@@ -56,6 +56,7 @@ import {
 import { KaraokeFolderWatcher } from './folderWatcher';
 import {
   exportVirtualDjQrOverlays,
+  exportVirtualDjThemePack,
   flashVirtualDjTextBanner,
   getDefaultVirtualDjDir,
   getVirtualDjDecksState,
@@ -67,6 +68,7 @@ import {
   testVirtualDjConnection,
   toggleVirtualDjMasterVideo,
   updateVirtualDjBroadcastOverlay,
+  updateVirtualDjDeckComment,
   type VdjBannerFont,
   type VdjOverlayTheme,
   type VdjQueueTrack,
@@ -1313,6 +1315,57 @@ function registerIpcHandlers(): void {
     const mediaPath = resolveDraggableMediaPath(payload.filePath) || path.resolve(payload.filePath);
     return loadTrackToVirtualDjDeck(settings.vdjNetworkUrl, payload.deck, mediaPath);
   });
+
+  ipcMain.handle(
+    'vdj:setDeckComment',
+    async (_e, payload: { deck: 1 | 2; comment: string; singerName?: string }) => {
+      const settings = loadSettings();
+      return updateVirtualDjDeckComment(
+        settings.vdjNetworkUrl,
+        payload.deck,
+        payload.comment,
+        payload.singerName
+      );
+    }
+  );
+
+  ipcMain.handle(
+    'vdj:exportThemePack',
+    async (
+      _e,
+      payload: {
+        djName?: string;
+        venueName?: string;
+        guestUrlDisplay?: string;
+        qrDataUrl: string;
+        pin?: string;
+        pinRequired?: boolean;
+      }
+    ) => {
+      const settings = loadSettings();
+      await warmBrandAssetCache();
+      let logoDataUrl = cachedPickDataUrl;
+      if (!logoDataUrl) {
+        try {
+          const buf = await fs.readFile(getAppIconPath());
+          logoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+        } catch {
+          // optional
+        }
+      }
+      return exportVirtualDjThemePack({
+        vdjRootDir: settings.vdjDocsDir,
+        djName: payload.djName || settings.djName,
+        venueName: payload.venueName || settings.venueName,
+        guestUrlDisplay: payload.guestUrlDisplay || settings.guestPublicUrl,
+        qrDataUrl: payload.qrDataUrl,
+        pin: payload.pin || '',
+        pinRequired: Boolean(payload.pinRequired),
+        logoDataUrl,
+        liarFontDataUrl: cachedLiarFontDataUrl,
+      });
+    }
+  );
 
   ipcMain.handle('vdj:toggleVideo', async (_e, mode?: 'toggle' | 'on' | 'off') => {
     const settings = loadSettings();

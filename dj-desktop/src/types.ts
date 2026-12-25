@@ -195,6 +195,19 @@ export interface KaraokeDesktopApi {
     deck: 1 | 2;
     filePath: string;
   }) => Promise<{ ok: boolean; responseText: string }>;
+  setVdjDeckComment: (payload: {
+    deck: 1 | 2;
+    comment: string;
+    singerName?: string;
+  }) => Promise<{ ok: boolean; responseText: string }>;
+  exportVdjThemePack: (payload: {
+    djName?: string;
+    venueName?: string;
+    guestUrlDisplay?: string;
+    qrDataUrl: string;
+    pin?: string;
+    pinRequired?: boolean;
+  }) => Promise<{ themesDir: string; files: string[] }>;
   toggleVdjMasterVideo: (
     mode?: 'toggle' | 'on' | 'off'
   ) => Promise<{ ok: boolean; responseText: string }>;

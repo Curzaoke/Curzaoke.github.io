@@ -313,10 +313,13 @@ export async function sendTrackToVirtualDjKaraoke(
   const safeSinger = (singerName || 'Guest').replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
   const safeComment = comment.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110);
 
-  const addCmd = target === 'sidelist' ? `sidelist_add "${safePath}"` : `karaoke_add "${safePath}"`;
+  const addCmd =
+    target === 'sidelist'
+      ? `get_text "${safePath}" & param_cast & sidelist_add`
+      : `karaoke_add "${safePath}"`;
   const winCmd = target === 'sidelist' ? 'browser_window sidelist' : 'browser_window karaoke';
 
-  // Step 1: Add the actual media file directly to VirtualDJ's Karaoke tab (or Sidelist)
+  // Step 1: Add the actual media file directly to VirtualDJ's Karaoke tab (or Sidelist via param_cast!)
   const res = await executeVirtualDjScript(networkUrl, addCmd);
   // Step 2: Pause briefly so VirtualDJ appends the row, then tag Singer Name + Booth Fairness Comment!
   await new Promise((r) => setTimeout(r, 140));
@@ -330,6 +333,21 @@ export async function sendTrackToVirtualDjKaraoke(
   }
   await runVdjBestEffort(networkUrl, tagCmds).catch(() => {});
   return res;
+}
+
+export async function updateVirtualDjDeckComment(
+  networkUrl: string,
+  deck: 1 | 2,
+  comment: string,
+  singerName?: string
+): Promise<{ ok: boolean; responseText: string }> {
+  const safeComment = comment.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const cmds: string[] = [`deck ${deck} loaded_song "comment" "${safeComment}"`];
+  if (singerName?.trim()) {
+    const safeSinger = singerName.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    cmds.push(`deck ${deck} loaded_song "singer" "${safeSinger}"`);
+  }
+  return runVdjBestEffort(networkUrl, cmds);
 }
 
 export async function loadTrackToVirtualDjDeck(
@@ -824,6 +842,142 @@ export async function updateVirtualDjBroadcastOverlay(params: {
   await executeVirtualDjScript(params.networkUrl, 'setting "videoLogo" 1');
 
   return { ok: true, overlayPath, visible: true };
+}
+
+/**
+ * Generates a complete 4-wallpaper 1920x1080 Curzaoke Stage Theme Pack inside
+ * %LOCALAPPDATA%\VirtualDJ\Curzaoke Themes\ for VirtualDJ's Karaoke Background / Slideshow!
+ */
+export async function exportVirtualDjThemePack(params: {
+  vdjRootDir: string;
+  djName: string;
+  venueName?: string;
+  guestUrlDisplay: string;
+  qrDataUrl: string;
+  pin?: string;
+  pinRequired?: boolean;
+  logoDataUrl?: string;
+  liarFontDataUrl?: string;
+}): Promise<{ themesDir: string; files: string[] }> {
+  const baseDir = params.vdjRootDir.trim() || getDefaultVirtualDjDir();
+  const themesDir = await ensureWritableDir(
+    path.join(baseDir, 'Curzaoke Themes'),
+    'Curzaoke Themes'
+  );
+
+  const safeName = escapeXmlTag(params.djName || 'Curzaoke');
+  const safeVenue = escapeXmlTag((params.venueName || '').trim());
+  const safeUrl = escapeXmlTag((params.guestUrlDisplay || '').replace(/^https?:\/\//i, ''));
+  const safePin = escapeXmlTag(params.pin || '');
+
+  const slides: Array<{
+    file: string;
+    bg: string;
+    accent: string;
+    border: string;
+    kicker: string;
+    sub: string;
+  }> = [
+    {
+      file: '01-Curzaoke-Midnight-Gold.png',
+      bg: 'radial-gradient(ellipse 85% 65% at 50% 18%, #1e3a8a 0%, #0a1026 52%, #03050d 100%)',
+      accent: '#f5dc86',
+      border: '#d4af37',
+      kicker: safeVenue ? `${safeVenue} • LIVE KARAOKE` : 'LIVE KARAOKE TONIGHT',
+      sub: 'Scan the QR code to browse the songbook & send your request straight to the booth!',
+    },
+    {
+      file: '02-Curzaoke-Sapphire-Club.png',
+      bg: 'radial-gradient(circle at 22% 20%, rgba(56,189,248,0.34), transparent 45%), radial-gradient(circle at 78% 82%, rgba(37,99,235,0.36), transparent 50%), linear-gradient(135deg, #04091a 0%, #0b1942 50%, #030712 100%)',
+      accent: '#7dd3fc',
+      border: '#38bdf8',
+      kicker: 'STEP UP TO THE MIC',
+      sub: 'Preview songs ad-free, find a duet partner, and get buzzed on your phone when it’s your turn!',
+    },
+    {
+      file: '03-Curzaoke-Ruby-VIP.png',
+      bg: 'radial-gradient(ellipse 80% 60% at 50% 15%, #9f1239 0%, #2a0717 55%, #090308 100%)',
+      accent: '#fda4af',
+      border: '#fb7185',
+      kicker: 'VIP KARAOKE STAGE',
+      sub: 'Don’t see your song? Search YouTube karaoke right inside the Curzaoke app!',
+    },
+    {
+      file: '04-Curzaoke-Minimal-Stage.png',
+      bg: 'radial-gradient(circle at 50% 50%, #151c2e 0%, #05070e 100%)',
+      accent: '#ffffff',
+      border: 'rgba(229, 193, 88, 0.7)',
+      kicker: 'EVERYBODY’S A STAR',
+      sub: 'Point your phone camera at the QR code — no app store download required.',
+    },
+  ];
+
+  const outFiles: string[] = [];
+  for (const s of slides) {
+    const outPath = path.join(themesDir, s.file);
+    const html = `<!doctype html>
+<html>
+<head><style>
+  ${
+    params.liarFontDataUrl
+      ? `@font-face { font-family: 'Liar Script'; src: url('${params.liarFontDataUrl}') format('truetype'); }`
+      : ''
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1920px; height: 1080px; background: ${s.bg}; color: #f8fafc;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 90px 120px; position: relative; overflow: hidden;
+  }
+  .glow {
+    position: absolute; top: -180px; left: 50%; transform: translateX(-50%);
+    width: 1200px; height: 480px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(236, 201, 104, 0.16), transparent 70%);
+    filter: blur(40px);
+  }
+  .left { position: relative; z-index: 2; max-width: 960px; display: flex; flex-direction: column; gap: 18px; }
+  .crest-row { display: flex; align-items: center; gap: 28px; }
+  .crest { width: 170px; height: 170px; object-fit: contain; filter: drop-shadow(0 0 38px rgba(59,130,246,0.7)); }
+  .script { font-family: 'Liar Script', Georgia, cursive; font-size: 132px; line-height: 0.88; color: ${s.accent}; text-shadow: 0 12px 34px rgba(0,0,0,0.7); }
+  .tag { font-family: 'Liar Script', Georgia, cursive; font-size: 52px; color: #dbeafe; margin-top: -8px; }
+  .kicker { font-size: 26px; font-weight: 900; letter-spacing: 0.24em; color: ${s.accent}; text-transform: uppercase; margin-top: 12px; }
+  .sub { font-size: 34px; color: #e2e8f0; line-height: 1.42; max-width: 840px; }
+  .right {
+    position: relative; z-index: 2;
+    background: rgba(7, 11, 26, 0.9); border: 4px solid ${s.border}; border-radius: 40px;
+    padding: 40px; display: flex; flex-direction: column; align-items: center; gap: 20px;
+    box-shadow: 0 36px 90px rgba(0,0,0,0.75);
+  }
+  .qr-wrap { background: #fff; padding: 22px; border-radius: 26px; border: 4px solid ${s.border}; }
+  .qr-wrap img { width: 420px; height: 420px; display: block; }
+  .pin { font-size: 44px; font-weight: 900; color: #050814; background: linear-gradient(135deg, #f3dc85, #c69523); padding: 10px 40px; border-radius: 999px; letter-spacing: 0.16em; }
+  .url { font-size: 28px; color: #cbd5e1; font-weight: 700; }
+</style></head>
+<body>
+  <div class="glow"></div>
+  <div class="left">
+    <div class="crest-row">
+      ${params.logoDataUrl ? `<img class="crest" src="${params.logoDataUrl}" />` : ''}
+      <div>
+        <div class="script">${safeName}</div>
+        <div class="tag">everybody&apos;s a star</div>
+      </div>
+    </div>
+    <div class="kicker">${s.kicker}</div>
+    <div class="sub">${s.sub}</div>
+  </div>
+  <div class="right">
+    <div class="qr-wrap"><img src="${params.qrDataUrl}" /></div>
+    ${params.pinRequired && safePin ? `<div class="pin">PIN: ${safePin}</div>` : ''}
+    <div class="url">${safeUrl}</div>
+  </div>
+</body></html>`;
+    await renderHtmlToPng(html, 1920, 1080, outPath);
+    outFiles.push(outPath);
+  }
+
+  return { themesDir, files: outFiles };
 }
 
 /**

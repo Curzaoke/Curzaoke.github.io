@@ -108,6 +108,19 @@ export interface KaraokeDesktopApi {
     deck: 1 | 2;
     filePath: string;
   }) => Promise<{ ok: boolean; responseText: string }>;
+  setVdjDeckComment: (payload: {
+    deck: 1 | 2;
+    comment: string;
+    singerName?: string;
+  }) => Promise<{ ok: boolean; responseText: string }>;
+  exportVdjThemePack: (payload: {
+    djName?: string;
+    venueName?: string;
+    guestUrlDisplay?: string;
+    qrDataUrl: string;
+    pin?: string;
+    pinRequired?: boolean;
+  }) => Promise<{ themesDir: string; files: string[] }>;
   toggleVdjMasterVideo: (
     mode?: 'toggle' | 'on' | 'off'
   ) => Promise<{ ok: boolean; responseText: string }>;
@@ -258,6 +271,8 @@ const api: KaraokeDesktopApi = {
   testVdjConnection: (customUrl) => ipcRenderer.invoke('vdj:testConnection', customUrl),
   sendTrackToVdj: (item) => ipcRenderer.invoke('vdj:sendTrack', item),
   loadTrackToVdjDeck: (payload) => ipcRenderer.invoke('vdj:loadDeck', payload),
+  setVdjDeckComment: (payload) => ipcRenderer.invoke('vdj:setDeckComment', payload),
+  exportVdjThemePack: (payload) => ipcRenderer.invoke('vdj:exportThemePack', payload),
   toggleVdjMasterVideo: (mode) => ipcRenderer.invoke('vdj:toggleVideo', mode),
   getDefaultVdjDir: () => ipcRenderer.invoke('vdj:getDefaultDir'),
   exportVdjQrOverlays: (payload) => ipcRenderer.invoke('vdj:exportQrOverlays', payload),

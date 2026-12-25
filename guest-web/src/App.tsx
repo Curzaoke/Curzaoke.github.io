@@ -874,6 +874,17 @@ return () => window.clearInterval(timer);
     showToast('Request cancelled.');
   };
 
+  const handleChangeSong = async (id: string) => {
+    try {
+      await cancelPendingRequest(gigId, id, guestUid);
+      setMyRequests((prev) => prev.filter((r) => r.id !== id));
+      setTab('library');
+      showToast('Previous song cleared — pick your replacement track!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not change song right now.');
+    }
+  };
+
   const handleStageQuickReply = async (requestId: string, reply: GuestStageReply = 'on_my_way') => {
     if (!requestId) return;
     setSendingOnMyWayId(requestId);
@@ -1695,6 +1706,7 @@ return (
             onSendTestAlert={handleSendTestAlert}
             onInstallPwa={handleInstallPwa}
             onCancel={handleCancelRequest}
+            onChangeSong={handleChangeSong}
             onReRequest={handleReRequest}
           />
         ) : null}

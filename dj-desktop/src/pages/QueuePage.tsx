@@ -24,10 +24,11 @@ import {
   Disc3,
   Radio,
 } from 'lucide-react';
-import type { BlockedGuestDoc } from '@karaoke-desk/shared';
+import { normalizeForSearch, type BlockedGuestDoc, type LocalTrack } from '@karaoke-desk/shared';
 import type { ResolvedRequest, VdjBannerFont, VdjOverlayTheme } from '../types';
 
 interface QueuePageProps {
+  tracks: LocalTrack[];
   activeQueue: ResolvedRequest[];
   historyRequests: ResolvedRequest[];
   blockedGuests: BlockedGuestDoc[];
@@ -42,6 +43,7 @@ interface QueuePageProps {
   onCancelGraceCall: () => void;
   onChangeVdjQueueTarget: (target: 'karaoke' | 'sidelist' | 'decks') => Promise<void>;
   onLoadNextFreeDeck: () => Promise<void>;
+  onSwapTrack: (req: ResolvedRequest, replacement: LocalTrack) => Promise<void>;
   onToggleVdjAutoCall: () => Promise<void>;
   onToggleVdjQr: () => Promise<void>;
   onSendVdjBanner: (
@@ -71,6 +73,7 @@ interface QueuePageProps {
 }
 
 export const QueuePage: React.FC<QueuePageProps> = ({
+  tracks,
   activeQueue,
   historyRequests,
   blockedGuests,
@@ -85,6 +88,7 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   onCancelGraceCall,
   onChangeVdjQueueTarget,
   onLoadNextFreeDeck,
+  onSwapTrack,
   onToggleVdjAutoCall,
   onToggleVdjQr,
   onSendVdjBanner,
@@ -105,6 +109,8 @@ export const QueuePage: React.FC<QueuePageProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'active' | 'history' | 'blocked'>('active');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
+  const [swapReqId, setSwapReqId] = useState<string | null>(null);
+  const [swapQuery, setSwapQuery] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [vdjTextOpen, setVdjTextOpen] = useState(true);
   const [vdjText, setVdjText] = useState(vdjBannerText);
@@ -771,6 +777,22 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                       </button>
                       <button
                         type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => {
+                          if (swapReqId === req.id) {
+                            setSwapReqId(null);
+                            setSwapQuery('');
+                          } else {
+                            setSwapReqId(req.id);
+                            setSwapQuery('');
+                          }
+                        }}
+                        title="Swap to a different karaoke version or completely different song right on the deck (no Missed Stage!)"
+                      >
+                        <RefreshCw size={12} /> Swap Track
+                      </button>
+                      <button
+                        type="button"
                         className="btn btn-primary btn-xs"
                         onClick={() => onSetStatus(req, 'done')}
                       >
@@ -870,6 +892,94 @@ export const QueuePage: React.FC<QueuePageProps> = ({
                     </>
                   )}
                 </div>
+                {swapReqId === req.id && !showHistory ? (
+                  <div className="swap-drawer">
+                    <div className="row-between">
+                      <strong style={{ fontSize: '0.8rem' }}>
+                        🔄 Instant Track Swap for {req.singerName}
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => {
+                          setSwapReqId(null);
+                          setSwapQuery('');
+                        }}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={swapQuery}
+                      onChange={(e) => setSwapQuery(e.target.value)}
+                      placeholder="Search any replacement song or pick another version below…"
+                      style={{
+                        width: '100%',
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        background: 'rgba(11,17,34,0.9)',
+                        color: 'var(--text)',
+                        fontSize: '0.8rem',
+                      }}
+                    />
+                    {(() => {
+                      const q = normalizeForSearch(swapQuery);
+                      const sameTitleNorm = normalizeForSearch(req.songTitle);
+                      const matches = tracks
+                        .filter((t) => {
+                          if (
+                            req.localFilePath &&
+                            t.filePath.toLowerCase() === req.localFilePath.toLowerCase()
+                          ) {
+                            return false;
+                          }
+                          if (q.length >= 2) {
+                            const hay = normalizeForSearch(`${t.artist} ${t.title} ${t.brand}`);
+                            return q.split(' ').every((tok) => hay.includes(tok));
+                          }
+                          return (
+                            sameTitleNorm.length >= 2 &&
+                            normalizeForSearch(t.title).includes(sameTitleNorm)
+                          );
+                        })
+                        .slice(0, 6);
+
+                      if (matches.length === 0) {
+                        return (
+                          <div className="muted-xs">
+                            {q.length >= 2
+                              ? 'No library matches — try different keywords.'
+                              : 'No alternate version of this exact song found — type any song name above to swap!'}
+                          </div>
+                        );
+                      }
+
+                      return matches.map((t) => (
+                        <div key={t.id} className="swap-option-row">
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ display: 'block' }}>{t.title}</strong>
+                            <span className="muted-xs">
+                              {t.artist} {t.brand ? `• ${t.brand}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs"
+                            onClick={async () => {
+                              await onSwapTrack(req, t);
+                              setSwapReqId(null);
+                              setSwapQuery('');
+                            }}
+                          >
+                            Swap &amp; Load
+                          </button>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                ) : null}
               </div>
             );
           })}

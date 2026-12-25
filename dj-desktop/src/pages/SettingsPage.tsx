@@ -33,6 +33,7 @@ interface SettingsPageProps {
   onInstallAppUpdate: () => Promise<void>;
   onInstallYtDlp: () => Promise<void>;
   onLaunchSimulator: () => Promise<void>;
+  onExportThemePack: () => Promise<void>;
   onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
   onSavePromo: (promo: Partial<GigClosedPromo>) => Promise<void>;
   onSaveDjAdminKey: (key: string) => Promise<void>;
@@ -68,11 +69,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onInstallAppUpdate,
   onInstallYtDlp,
   onLaunchSimulator,
+  onExportThemePack,
   onSaveSettings,
   onSavePromo,
   onSaveDjAdminKey,
   onNotify,
 }) => {
+  const [settingsTab, setSettingsTab] = useState<'booth' | 'vdj' | 'downloads' | 'promo'>('booth');
   const [djName, setDjName] = useState(settings.djName);
   const [djKeyInput, setDjKeyInput] = useState('');
   const [watchedRequestsDir, setWatchedRequestsDir] = useState(settings.watchedRequestsDir);
@@ -103,8 +106,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   >(settings.ytCookiesBrowser || '');
   const [ytCookiesFile, setYtCookiesFile] = useState(settings.ytCookiesFile || '');
   const [vdjTestStatus, setVdjTestStatus] = useState('');
+  const [exportingThemes, setExportingThemes] = useState(false);
 
-  // Closed / Next Show Promo Card state (synced directly to live Curzaoke app!)
+  // Closed / Next Show Promo Card state
   const [promoEnabled, setPromoEnabled] = useState(Boolean(gig?.promo?.enabled));
   const [promoNextWhen, setPromoNextWhen] = useState(gig?.promo?.nextWhen ?? '');
   const [promoMessage, setPromoMessage] = useState(gig?.promo?.message ?? '');
@@ -181,7 +185,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         bookingUrl: promoBookingUrl.trim(),
       });
     }
-    onNotify('Curzaoke settings & Next Show Promo saved!');
+    onNotify('Curzaoke settings saved!');
   };
 
   const handlePickWatchedDir = async () => {
@@ -195,7 +199,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div>
           <h1>Booth Settings</h1>
           <p className="muted-sm">
-            Customize your show name, VirtualDJ folders, and how downloaded karaoke files are named.
+            Organized into 4 clean tabs — no endless scrolling.
           </p>
         </div>
         {cloudConnected ? (
@@ -209,466 +213,489 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {cloudError ? <div className="alert alert-red">Connection status: {cloudError}</div> : null}
 
-      <form onSubmit={handleSave} className="stack-lg">
-        <div className="two-col">
-          <div className="panel stack-md">
-            <div className="label-inline">
-              <Sliders size={17} className="text-accent" />
-              <h3 style={{ margin: 0 }}>Show &amp; App Preferences</h3>
-            </div>
-
-            <label className="field">
-              <span>DJ / Show Name</span>
-              <input
-                type="text"
-                value={djName}
-                onChange={(e) => setDjName(e.target.value)}
-                placeholder="Curzaoke"
-              />
-            </label>
-
-            <label className="field">
-              <span className="label-inline">
-                <KeyRound size={13} /> DJ Passkey (Saved securely on this PC)
-              </span>
-              <input
-                type="password"
-                value={djKeyInput}
-                onChange={(e) => setDjKeyInput(e.target.value)}
-                placeholder={
-                  settings.hasDjAdminKey
-                    ? '•••••••• (Saved — enter new passkey to change)'
-                    : 'Paste your Curzaoke DJ Passkey here'
-                }
-              />
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={playNotificationSound}
-                onChange={(e) => setPlayNotificationSound(e.target.checked)}
-              />
-              <span>Play chime when a new guest request arrives</span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoSyncFolders}
-                onChange={(e) => setAutoSyncFolders(e.target.checked)}
-              />
-              <span>Auto-watch karaoke folders &amp; sync clean filenames live to web app</span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={minimizeToTray}
-                onChange={(e) => setMinimizeToTray(e.target.checked)}
-              />
-              <span>Keep running in Windows System Tray when closing window</span>
-            </label>
-
-            <div className="filename-builder-card">
-              <div className="row-between">
-                <span className="label-inline">
-                  <FileAudio2 size={15} className="text-accent" />
-                  <strong>Downloaded Track Filename Style</strong>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() => setDownloadFilenamePattern('')}
-                  title="Clear filename pattern"
-                >
-                  <RotateCcw size={12} /> Clear
-                </button>
-              </div>
-
-              <div className="filename-preview-pill">
-                <span>Preview:</span>
-                <code>{filenamePreview || 'Queen - Bohemian Rhapsody'}.mp4</code>
-              </div>
-
-              <div className="pill-builder-row">
-                {FILENAME_PILLS.map((p) => (
-                  <button
-                    key={p.token}
-                    type="button"
-                    className="token-pill-btn"
-                    onClick={() => appendPillToken(p.token)}
-                  >
-                    <Plus size={12} /> {p.label.replace(/^\+\s*/, '')}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                type="text"
-                value={downloadFilenamePattern}
-                onChange={(e) => setDownloadFilenamePattern(e.target.value)}
-                placeholder="{artist} - {title} [Karaoke]"
-              />
-
-              <div className="preset-chips">
-                {FILENAME_PRESETS.map((preset) => (
-                  <button
-                    key={preset.pattern}
-                    type="button"
-                    className={`chip-btn ${
-                      downloadFilenamePattern === preset.pattern ? 'chip-btn-active' : ''
-                    }`}
-                    onClick={() => setDownloadFilenamePattern(preset.pattern)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+      <form onSubmit={handleSave} className="stack-md">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div className="settings-tabs" role="tablist">
+            <button
+              type="button"
+              className={`settings-tab-btn ${settingsTab === 'booth' ? 'active' : ''}`}
+              onClick={() => setSettingsTab('booth')}
+            >
+              <Sliders size={14} /> Show &amp; Booth
+            </button>
+            <button
+              type="button"
+              className={`settings-tab-btn ${settingsTab === 'vdj' ? 'active' : ''}`}
+              onClick={() => setSettingsTab('vdj')}
+            >
+              <MonitorPlay size={14} /> VirtualDJ &amp; Themes
+            </button>
+            <button
+              type="button"
+              className={`settings-tab-btn ${settingsTab === 'downloads' ? 'active' : ''}`}
+              onClick={() => setSettingsTab('downloads')}
+            >
+              <DownloadCloud size={14} /> Downloads &amp; YouTube
+            </button>
+            <button
+              type="button"
+              className={`settings-tab-btn ${settingsTab === 'promo' ? 'active' : ''}`}
+              onClick={() => setSettingsTab('promo')}
+            >
+              <Megaphone size={14} /> Promo &amp; Updates
+            </button>
           </div>
 
-          <div className="panel stack-md">
-            <h3>VirtualDJ &amp; Downloads</h3>
-            <label className="field">
-              <span>Downloads &amp; New Requests Folder</span>
-              <div className="inline-form">
+          <button type="submit" className="btn btn-primary btn-sm">
+            <Save size={15} /> Save Settings
+          </button>
+        </div>
+
+        {settingsTab === 'booth' ? (
+          <div className="two-col">
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <Sliders size={17} className="text-accent" />
+                <h3 style={{ margin: 0 }}>Show Identity &amp; Passkey</h3>
+              </div>
+
+              <label className="field">
+                <span>DJ / Show Name</span>
                 <input
                   type="text"
-                  value={watchedRequestsDir}
-                  onChange={(e) => setWatchedRequestsDir(e.target.value)}
-                  placeholder="E:\Karaoke"
+                  value={djName}
+                  onChange={(e) => setDjName(e.target.value)}
+                  placeholder="Curzaoke"
                 />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handlePickWatchedDir}
-                >
-                  <FolderOpen size={14} /> Browse
-                </button>
-              </div>
-              <span className="muted-xs">
-                Pin this folder in VirtualDJ&apos;s browser so newly downloaded tracks appear
-                instantly.
-              </span>
-            </label>
+              </label>
 
-            <label className="field">
-              <span>VirtualDJ Data Folder (Optional)</span>
-              <div className="inline-form">
+              <label className="field">
+                <span className="label-inline">
+                  <KeyRound size={13} /> DJ Passkey (Saved securely on this PC)
+                </span>
                 <input
-                  type="text"
-                  value={vdjDocsDir}
-                  onChange={(e) => setVdjDocsDir(e.target.value)}
-                  placeholder="Default: Documents\VirtualDJ"
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={async () => {
-                    const d = await window.karaokeApi.pickFolder();
-                    if (d) setVdjDocsDir(d);
-                  }}
-                >
-                  <FolderOpen size={14} /> Browse
-                </button>
-              </div>
-              <span className="muted-xs">
-                Used for automatic <code>Curzaoke Live Queue.m3u</code> singer playlists &amp; QR
-                overlay PNGs.
-              </span>
-            </label>
-
-            <div className="control-card">
-              <div>
-                <div className="label-inline">
-                  <FolderOpen size={15} className="text-cyan" />
-                  <strong>1-Click VirtualDJ Folder Pack</strong>
-                </div>
-                <div className="muted-xs">
-                  Sets up <code>Curzaoke Live Queue.m3u</code>, <code>Curzaoke Requests\</code>, and{' '}
-                  <code>Curzaoke Overlay\</code> inside <code>Documents\VirtualDJ\</code>.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={async () => {
-                  try {
-                    const res = await window.karaokeApi.installVdjFolderPack();
-                    setWatchedRequestsDir(res.requestsDir);
-                    onNotify('Installed Curzaoke VirtualDJ Folder Pack into Documents\\VirtualDJ!');
-                    await window.karaokeApi.revealFile(res.guidePath);
-                  } catch (err) {
-                    onNotify(err instanceof Error ? err.message : 'Folder pack setup failed.');
+                  type="password"
+                  value={djKeyInput}
+                  onChange={(e) => setDjKeyInput(e.target.value)}
+                  placeholder={
+                    settings.hasDjAdminKey
+                      ? '•••••••• (Saved — enter new passkey to change)'
+                      : 'Paste your Curzaoke DJ Passkey here'
                   }
-                }}
-              >
-                Install Pack
-              </button>
+                />
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={playNotificationSound}
+                  onChange={(e) => setPlayNotificationSound(e.target.checked)}
+                />
+                <span>Play chime when a new guest request arrives</span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoSyncFolders}
+                  onChange={(e) => setAutoSyncFolders(e.target.checked)}
+                />
+                <span>Auto-watch karaoke folders &amp; sync clean filenames live to web app</span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={minimizeToTray}
+                  onChange={(e) => setMinimizeToTray(e.target.checked)}
+                />
+                <span>Keep running in Windows System Tray when closing window</span>
+              </label>
             </div>
 
-            <label className="field">
-              <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
-              <div className="inline-form">
-                <select
-                  value={ytCookiesBrowser}
-                  onChange={(e) =>
-                    setYtCookiesBrowser(
-                      e.target.value as '' | 'firefox' | 'edge' | 'chrome' | 'brave'
-                    )
-                  }
-                >
-                  <option value="">Off (Default — no browser login)</option>
-                  <option value="firefox">Firefox (Recommended — works while open)</option>
-                  <option value="edge">Microsoft Edge (close Edge first)</option>
-                  <option value="chrome">Google Chrome (close Chrome first)</option>
-                  <option value="brave">Brave (close Brave first)</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={async () => {
-                    const f = await window.karaokeApi.pickCookiesFile();
-                    if (f) setYtCookiesFile(f);
-                  }}
-                >
-                  <FolderOpen size={14} /> cookies.txt
-                </button>
-                {ytCookiesFile ? (
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <CheckCircle2 size={17} className="text-green" />
+                <h3 style={{ margin: 0 }}>Queue &amp; Rotation Automation</h3>
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoApproveLibraryHits}
+                  onChange={(e) => setAutoApproveLibraryHits(e.target.checked)}
+                />
+                <span>
+                  <strong>Auto-Approve Library Hits:</strong> Songs already in your local library
+                  auto-approve &amp; push straight into VirtualDJ (duets &amp; YouTube requests
+                  still wait for you in Inbox).
+                </span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={smartFairRotation}
+                  onChange={(e) => setSmartFairRotation(e.target.checked)}
+                />
+                <span>
+                  <strong>Smart Fair Rotation (&ldquo;Smart Insert&rdquo;):</strong> Automatically
+                  places 1st-time singers ahead of repeat singers tonight &amp; writes song counts
+                  into VirtualDJ&apos;s Comment column.
+                </span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={vdjAutoCallEnabled}
+                  onChange={(e) => setVdjAutoCallEnabled(e.target.checked)}
+                />
+                <span>
+                  <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Loading a singer&apos;s song
+                  onto Deck A/B waits 6 seconds (accidental-drag protection!), then buzzes their
+                  phone, pre-cues Up Next, marks Done, and auto-detects no-shows.
+                </span>
+              </label>
+            </div>
+          </div>
+        ) : null}
+
+        {settingsTab === 'vdj' ? (
+          <div className="two-col">
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <MonitorPlay size={17} className="text-cyan" />
+                <h3 style={{ margin: 0 }}>VirtualDJ Network Control &amp; Routing</h3>
+              </div>
+
+              <label className="field">
+                <span>VirtualDJ Network Control URL</span>
+                <div className="inline-form">
+                  <input
+                    type="url"
+                    value={vdjNetworkUrl}
+                    onChange={(e) => setVdjNetworkUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:8085"
+                  />
                   <button
                     type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setYtCookiesFile('')}
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      setVdjTestStatus('Testing…');
+                      try {
+                        const res = await window.karaokeApi.testVdjConnection(vdjNetworkUrl);
+                        setVdjTestStatus(`Connected to VirtualDJ (${res.version})!`);
+                      } catch (err) {
+                        setVdjTestStatus(
+                          `Not connected: ${err instanceof Error ? err.message : 'Failed'}`
+                        );
+                      }
+                    }}
                   >
-                    Clear
+                    Test
                   </button>
-                ) : null}
-              </div>
-              <span className="muted-xs">
-                {ytCookiesFile
-                  ? `Using custom cookies file: ${ytCookiesFile}`
-                  : 'If YouTube asks to sign in on previews or downloads, sign into YouTube in Firefox once and select Firefox here.'}
-              </span>
-            </label>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onLaunchSimulator}
+                  >
+                    <MonitorPlay size={14} /> Simulator
+                  </button>
+                </div>
+                {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
+              </label>
 
-            <div className="control-card">
-              <div>
-                <div className="label-inline">
-                  <DownloadCloud size={15} className="text-accent" />
-                  <strong>Karaoke Downloader Helper</strong>
+              <label className="field">
+                <span>VirtualDJ Queue Target (Works With or Without Karaoke Mode!)</span>
+                <select
+                  value={vdjQueueTarget}
+                  onChange={(e) =>
+                    setVdjQueueTarget(e.target.value as 'karaoke' | 'sidelist' | 'decks')
+                  }
+                >
+                  <option value="karaoke">
+                    🎤 VirtualDJ Karaoke Mode (Karaoke tab + Singer Name &amp; Live Comments)
+                  </option>
+                  <option value="sidelist">
+                    📋 VirtualDJ Sidelist (Great when NOT using Karaoke Mode!)
+                  </option>
+                  <option value="decks">
+                    💿 Direct Decks Only (Load straight onto Deck A/B from Curzaoke)
+                  </option>
+                </select>
+                <span className="muted-xs">
+                  Deck Auto-Call &amp; Live Comments work in all 3 modes — even without Karaoke
+                  Mode!
+                </span>
+              </label>
+
+              <label className="field">
+                <span>VirtualDJ Data Folder (Optional)</span>
+                <div className="inline-form">
+                  <input
+                    type="text"
+                    value={vdjDocsDir}
+                    onChange={(e) => setVdjDocsDir(e.target.value)}
+                    placeholder="Auto-detects %LOCALAPPDATA%\VirtualDJ"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      const d = await window.karaokeApi.pickFolder();
+                      if (d) setVdjDocsDir(d);
+                    }}
+                  >
+                    <FolderOpen size={14} /> Browse
+                  </button>
                 </div>
-                <div className="muted-xs">
-                  {ytdlpStatus?.installed
-                    ? `Ready (${ytdlpStatus.version} • Automatic)`
-                    : 'Click once to install (~23 MB) for 1-click karaoke track downloads.'}
-                </div>
-              </div>
-              <button
-                type="button"
-                className={`btn btn-sm ${ytdlpStatus?.installed ? 'btn-secondary' : 'btn-primary'}`}
-                disabled={installingYtdlp}
-                onClick={onInstallYtDlp}
-              >
-                {installingYtdlp ? (
-                  <>
-                    <Loader2 size={14} className="spin" />
-                    {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
-                  </>
-                ) : ytdlpStatus?.installed ? (
-                  'Update Helper'
-                ) : (
-                  'Install Automatically'
-                )}
-              </button>
+              </label>
             </div>
 
-            <label className="field">
-              <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
-              <div className="inline-form">
-                <select
-                  value={ytCookiesBrowser}
-                  onChange={(e) =>
-                    setYtCookiesBrowser(
-                      e.target.value as '' | 'firefox' | 'edge' | 'chrome' | 'brave'
-                    )
-                  }
-                >
-                  <option value="">Off (Default — no browser login)</option>
-                  <option value="firefox">Firefox (Recommended — works while open)</option>
-                  <option value="edge">Microsoft Edge (close Edge first)</option>
-                  <option value="chrome">Google Chrome (close Chrome first)</option>
-                  <option value="brave">Brave (close Brave first)</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={async () => {
-                    const f = await window.karaokeApi.pickCookiesFile();
-                    if (f) setYtCookiesFile(f);
-                  }}
-                >
-                  <FolderOpen size={14} /> cookies.txt
-                </button>
-                {ytCookiesFile ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setYtCookiesFile('')}
-                  >
-                    Clear
-                  </button>
-                ) : null}
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <FolderOpen size={17} className="text-accent" />
+                <h3 style={{ margin: 0 }}>Curzaoke VirtualDJ Theme &amp; Folder Pack</h3>
               </div>
-              <span className="muted-xs">
-                {ytCookiesFile
-                  ? `Using custom cookies file: ${ytCookiesFile}`
-                  : 'If YouTube asks to sign in on previews or downloads, sign into YouTube in Firefox once and select Firefox here.'}
-              </span>
-            </label>
 
-            <label className="field">
-              <span>VirtualDJ Network Control (Optional 1-Click Send)</span>
-              <div className="inline-form">
-                <input
-                  type="url"
-                  value={vdjNetworkUrl}
-                  onChange={(e) => setVdjNetworkUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:80"
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={async () => {
-                    setVdjTestStatus('Testing…');
-                    try {
-                      const res = await window.karaokeApi.testVdjConnection(vdjNetworkUrl);
-                      setVdjTestStatus(`Connected to VirtualDJ (${res.version})!`);
-                    } catch (err) {
-                      setVdjTestStatus(
-                        `Not connected: ${err instanceof Error ? err.message : 'Failed'}`
-                      );
-                    }
-                  }}
-                >
-                  Test
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onLaunchSimulator}
-                >
-                  <MonitorPlay size={14} /> Simulator
-                </button>
-              </div>
-              {vdjTestStatus ? <span className="muted-xs">{vdjTestStatus}</span> : null}
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={vdjAutoCallEnabled}
-                onChange={(e) => setVdjAutoCallEnabled(e.target.checked)}
-              />
-              <span>
-                <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Loading a singer&apos;s song
-                onto Deck A/B waits 6 seconds (accidental-drag protection!), then buzzes their phone
-                (&ldquo;It&apos;s Your Turn!&rdquo;), pre-cues Up Next, marks Done, and auto-detects
-                no-shows.
-              </span>
-            </label>
-
-            <label className="field">
-              <span>VirtualDJ Queue Target (Works With or Without Karaoke Mode!)</span>
-              <select
-                value={vdjQueueTarget}
-                onChange={(e) =>
-                  setVdjQueueTarget(e.target.value as 'karaoke' | 'sidelist' | 'decks')
-                }
-              >
-                <option value="karaoke">
-                  🎤 VirtualDJ Karaoke Mode (Adds to Karaoke tab + Singer Name &amp; Booth Notes)
-                </option>
-                <option value="sidelist">
-                  📋 VirtualDJ Sidelist (Great when NOT using Karaoke Mode!)
-                </option>
-                <option value="decks">
-                  💿 Direct Decks Only (Load straight onto Deck A/B from Curzaoke)
-                </option>
-              </select>
-              <span className="muted-xs">
-                Deck Auto-Call works in all 3 modes — even if Karaoke Mode is closed!
-              </span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoApproveLibraryHits}
-                onChange={(e) => setAutoApproveLibraryHits(e.target.checked)}
-              />
-              <span>
-                <strong>Auto-Approve Library Hits:</strong> Songs already in your local library
-                auto-approve &amp; push straight into VirtualDJ (duets &amp; YouTube requests still
-                wait for you in Inbox).
-              </span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={smartFairRotation}
-                onChange={(e) => setSmartFairRotation(e.target.checked)}
-              />
-              <span>
-                <strong>Smart Fair Rotation (&ldquo;Smart Insert&rdquo;):</strong> Automatically
-                places 1st-time singers ahead of repeat singers tonight &amp; tags song count in
-                VirtualDJ&apos;s Comment column.
-              </span>
-            </label>
-
-            <div className="control-card">
-              <div>
-                <div className="label-inline">
-                  <RefreshCw size={15} className="text-cyan" />
-                  <strong>Curzaoke App Updates</strong>
+              <div className="control-card">
+                <div>
+                  <div className="label-inline">
+                    <MonitorPlay size={15} className="text-accent" />
+                    <strong>Curzaoke 1080p Stage Theme Pack (4 Wallpapers!)</strong>
+                  </div>
+                  <div className="muted-xs">
+                    Generates 4 bespoke Curzaoke Karaoke backgrounds (Midnight Gold, Sapphire Club,
+                    Ruby VIP, Minimal Stage) with your live QR &amp; logo. Point VirtualDJ →{' '}
+                    <em>Karaoke Options → Background → Image/Video files</em> to this folder!
+                  </div>
                 </div>
-                <div className="muted-xs">
-                  {appUpdate?.updateAvailable
-                    ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
-                    : `Installed version: v${appUpdate?.currentVersion || '1.0.0'} • Auto-checks GitHub Releases on startup.`}
-                </div>
-              </div>
-              {appUpdate?.updateAvailable ? (
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={installingUpdate}
-                  onClick={onInstallAppUpdate}
+                  disabled={exportingThemes}
+                  onClick={async () => {
+                    setExportingThemes(true);
+                    try {
+                      await onExportThemePack();
+                    } finally {
+                      setExportingThemes(false);
+                    }
+                  }}
                 >
-                  {installingUpdate ? (
-                    <>
-                      <Loader2 size={14} className="spin" />
-                      {updateProgress ? `${updateProgress.percent}%` : 'Downloading…'}
-                    </>
-                  ) : (
-                    'Download & Install'
-                  )}
+                  {exportingThemes ? <Loader2 size={14} className="spin" /> : null}
+                  {exportingThemes ? 'Creating…' : '🎨 Install Theme Pack'}
                 </button>
-              ) : (
+              </div>
+
+              <div className="control-card">
+                <div>
+                  <div className="label-inline">
+                    <FolderOpen size={15} className="text-cyan" />
+                    <strong>1-Click VirtualDJ Folder Pack</strong>
+                  </div>
+                  <div className="muted-xs">
+                    Sets up <code>Curzaoke Live Queue.m3u</code>, <code>Curzaoke Requests\</code>,
+                    and <code>Curzaoke Overlay\</code> cleanly outside OneDrive.
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  disabled={checkingUpdate}
-                  onClick={onCheckForUpdate}
+                  onClick={async () => {
+                    try {
+                      const res = await window.karaokeApi.installVdjFolderPack();
+                      setWatchedRequestsDir(res.requestsDir);
+                      onNotify(`Installed Curzaoke VirtualDJ Folder Pack into ${res.vdjDir}!`);
+                      await window.karaokeApi.revealFile(res.guidePath);
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Folder pack setup failed.');
+                    }
+                  }}
                 >
-                  {checkingUpdate ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
-                  {checkingUpdate ? 'Checking…' : 'Check Updates'}
+                  Install Pack
                 </button>
-              )}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {settingsTab === 'downloads' ? (
+          <div className="two-col">
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <DownloadCloud size={17} className="text-accent" />
+                <h3 style={{ margin: 0 }}>Karaoke Downloader &amp; YouTube Login</h3>
+              </div>
+
+              <div className="control-card">
+                <div>
+                  <div className="label-inline">
+                    <DownloadCloud size={15} className="text-accent" />
+                    <strong>Karaoke Downloader Helper (yt-dlp)</strong>
+                  </div>
+                  <div className="muted-xs">
+                    {ytdlpStatus?.installed
+                      ? `Ready (${ytdlpStatus.version} • Automatic)`
+                      : 'Click once to install (~23 MB) for 1-click karaoke track downloads.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${ytdlpStatus?.installed ? 'btn-secondary' : 'btn-primary'}`}
+                  disabled={installingYtdlp}
+                  onClick={onInstallYtDlp}
+                >
+                  {installingYtdlp ? (
+                    <>
+                      <Loader2 size={14} className="spin" />
+                      {ytdlpProgress ? `${ytdlpProgress.percent}%` : 'Installing…'}
+                    </>
+                  ) : ytdlpStatus?.installed ? (
+                    'Update Helper'
+                  ) : (
+                    'Install Automatically'
+                  )}
+                </button>
+              </div>
+
+              <label className="field">
+                <span>Downloads &amp; New Requests Folder</span>
+                <div className="inline-form">
+                  <input
+                    type="text"
+                    value={watchedRequestsDir}
+                    onChange={(e) => setWatchedRequestsDir(e.target.value)}
+                    placeholder="E:\Karaoke"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handlePickWatchedDir}
+                  >
+                    <FolderOpen size={14} /> Browse
+                  </button>
+                </div>
+                <span className="muted-xs">
+                  Avoid OneDrive folders (Windows blocks downloads there). Local drives like{' '}
+                  <code>E:\Karaoke</code> or <code>AppData\Local\VirtualDJ\Curzaoke Requests</code>{' '}
+                  work best!
+                </span>
+              </label>
+
+              <label className="field">
+                <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
+                <div className="inline-form">
+                  <select
+                    value={ytCookiesBrowser}
+                    onChange={(e) =>
+                      setYtCookiesBrowser(
+                        e.target.value as '' | 'firefox' | 'edge' | 'chrome' | 'brave'
+                      )
+                    }
+                  >
+                    <option value="">Off (Default — no browser login)</option>
+                    <option value="firefox">Firefox (Recommended — works while open)</option>
+                    <option value="edge">Microsoft Edge (close Edge first)</option>
+                    <option value="chrome">Google Chrome (close Chrome first)</option>
+                    <option value="brave">Brave (close Brave first)</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      const f = await window.karaokeApi.pickCookiesFile();
+                      if (f) setYtCookiesFile(f);
+                    }}
+                  >
+                    <FolderOpen size={14} /> cookies.txt
+                  </button>
+                  {ytCookiesFile ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setYtCookiesFile('')}
+                    >
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+                <span className="muted-xs">
+                  {ytCookiesFile
+                    ? `Using custom cookies file: ${ytCookiesFile}`
+                    : 'Sign into YouTube in Firefox once and select Firefox here to stop YouTube bot checks.'}
+                </span>
+              </label>
             </div>
 
-            <div className="panel stack-md" style={{ marginTop: 8 }}>
+            <div className="panel stack-md">
+              <div
+                className="filename-builder-card"
+                style={{ border: 'none', padding: 0, background: 'transparent' }}
+              >
+                <div className="row-between">
+                  <span className="label-inline">
+                    <FileAudio2 size={16} className="text-accent" />
+                    <strong>Downloaded Track Filename Style</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setDownloadFilenamePattern('')}
+                    title="Clear filename pattern"
+                  >
+                    <RotateCcw size={12} /> Clear
+                  </button>
+                </div>
+
+                <div className="filename-preview-pill">
+                  <span>Preview:</span>
+                  <code>{filenamePreview || 'Queen - Bohemian Rhapsody'}.mp4</code>
+                </div>
+
+                <div className="pill-builder-row">
+                  {FILENAME_PILLS.map((p) => (
+                    <button
+                      key={p.token}
+                      type="button"
+                      className="token-pill-btn"
+                      onClick={() => appendPillToken(p.token)}
+                    >
+                      <Plus size={12} /> {p.label.replace(/^\+\s*/, '')}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  type="text"
+                  value={downloadFilenamePattern}
+                  onChange={(e) => setDownloadFilenamePattern(e.target.value)}
+                  placeholder="{artist} - {title} [Karaoke]"
+                />
+
+                <div className="preset-chips">
+                  {FILENAME_PRESETS.map((preset) => (
+                    <button
+                      key={preset.pattern}
+                      type="button"
+                      className={`chip-btn ${
+                        downloadFilenamePattern === preset.pattern ? 'chip-btn-active' : ''
+                      }`}
+                      onClick={() => setDownloadFilenamePattern(preset.pattern)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {settingsTab === 'promo' ? (
+          <div className="two-col">
+            <div className="panel stack-md">
               <div className="label-inline">
                 <Megaphone size={17} className="text-accent" />
                 <h3 style={{ margin: 0 }}>Closed / Next Show Promo Card</h3>
@@ -751,14 +778,52 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </label>
               </div>
             </div>
-          </div>
-        </div>
 
-        <div className="row-end">
-          <button type="submit" className="btn btn-primary">
-            <Save size={16} /> Save Settings
-          </button>
-        </div>
+            <div className="panel stack-md">
+              <div className="label-inline">
+                <RefreshCw size={17} className="text-cyan" />
+                <h3 style={{ margin: 0 }}>Curzaoke App Updates</h3>
+              </div>
+              <div className="control-card">
+                <div>
+                  <strong>Software Version</strong>
+                  <div className="muted-xs" style={{ marginTop: 3 }}>
+                    {appUpdate?.updateAvailable
+                      ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
+                      : `Installed version: v${appUpdate?.currentVersion || '1.4.0'} • Auto-checks GitHub Releases on startup.`}
+                  </div>
+                </div>
+                {appUpdate?.updateAvailable ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={installingUpdate}
+                    onClick={onInstallAppUpdate}
+                  >
+                    {installingUpdate ? (
+                      <>
+                        <Loader2 size={14} className="spin" />
+                        {updateProgress ? `${updateProgress.percent}%` : 'Downloading…'}
+                      </>
+                    ) : (
+                      'Download & Install'
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={checkingUpdate}
+                    onClick={onCheckForUpdate}
+                  >
+                    {checkingUpdate ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                    {checkingUpdate ? 'Checking…' : 'Check Updates'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : null}
       </form>
     </div>
   );

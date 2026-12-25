@@ -2437,7 +2437,7 @@ export default {
           }
 
           const res = await env.DB.prepare(
-            `DELETE FROM requests WHERE id = ? AND gig_id = ? AND guest_uid = ? AND status = 'pending'`
+            `DELETE FROM requests WHERE id = ? AND gig_id = ? AND guest_uid = ? AND status IN ('pending', 'approved')`
           )
             .bind(requestId, gigId, guestUid)
             .run();
