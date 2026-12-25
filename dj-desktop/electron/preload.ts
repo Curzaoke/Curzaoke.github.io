@@ -66,6 +66,12 @@ export interface KaraokeDesktopApi {
     pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
   }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  resetCloudGig: (options?: { closeRequests?: boolean }) => Promise<{
+    ok: boolean;
+    clearedRequests: number;
+    gig: GigPublicDoc;
+    pin: string;
+  }>;
   blockGuestByRequest: (
     requestId: string,
     options?: { permanent?: boolean; reason?: string }
@@ -226,6 +232,7 @@ const api: KaraokeDesktopApi = {
   updateCloudRequest: (requestId, updates) =>
     ipcRenderer.invoke('cloud:updateRequest', requestId, updates),
   deleteCloudRequest: (requestId) => ipcRenderer.invoke('cloud:deleteRequest', requestId),
+  resetCloudGig: (options) => ipcRenderer.invoke('cloud:resetGig', options),
   blockGuestByRequest: (requestId, options) =>
     ipcRenderer.invoke('cloud:blockGuest', requestId, options),
   unblockGuest: (blockId) => ipcRenderer.invoke('cloud:unblockGuest', blockId),

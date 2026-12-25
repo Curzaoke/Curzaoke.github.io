@@ -1255,7 +1255,7 @@ return (
             </div>
           ) : null}
 
-          {gig && (gig.nowSinging || (gig.queueCount ?? 0) > 0) ? (
+          {gig?.nowSinging ? (
             <div className="live-stage-ticker">
               <span className="eq-bars text-gold" aria-hidden="true">
                 <i />
@@ -1263,21 +1263,9 @@ return (
                 <i />
               </span>
               <div className="live-ticker-text">
-                {gig.nowSinging ? (
-                  <>
-                    <strong>On Stage:</strong> {gig.nowSinging.singerName} —{' '}
-                    {gig.nowSinging.songTitle}
-                  </>
-                ) : (
-                  <>
-                    <strong>Live Queue:</strong> {gig.queueCount} singer
-                    {gig.queueCount === 1 ? '' : 's'} lined up
-                  </>
-                )}
+                <strong>On Stage:</strong> {gig.nowSinging.singerName} —{' '}
+                {gig.nowSinging.songTitle}
               </div>
-              {gig.nowSinging && (gig.queueCount ?? 0) > 1 ? (
-                <span className="ticker-count">{gig.queueCount} queued</span>
-              ) : null}
             </div>
           ) : null}
         </div>

@@ -33,6 +33,7 @@ interface QrPageProps {
     lastCallMinutes?: number | null;
     lastCallMessage?: string;
   }) => Promise<void>;
+  onResetGig: (closeRequests: boolean) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -44,8 +45,11 @@ export const QrPage: React.FC<QrPageProps> = ({
   isConnected,
   onSaveSettings,
   onUpdateGigControls,
+  onResetGig,
   onNotify,
 }) => {
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [venueName, setVenueName] = useState(gig?.venueName ?? settings.venueName);
   const [pinInput, setPinInput] = useState(currentPin || '4829');
@@ -770,6 +774,76 @@ export const QrPage: React.FC<QrPageProps> = ({
               >
                 Save
               </button>
+            </div>
+          </div>
+
+          <div className="control-card-col" style={{ borderColor: 'rgba(248, 113, 113, 0.28)' }}>
+            <div className="row-between">
+              <div>
+                <div className="label-inline">
+                  <Sparkles size={15} className="text-amber" />
+                  <strong>End of Night Reset (Auto-Resets Daily at 12:00 PM)</strong>
+                </div>
+                <div className="muted-xs" style={{ marginTop: 3 }}>
+                  Queue &amp; Tonight-Only bans automatically reset clean at <strong>12:00 PM noon</strong>{' '}
+                  the next day (safe for late nights past midnight!). Or reset right now at closing
+                  time — Perma-Bans stay active.
+                </div>
+              </div>
+            </div>
+            <div className="btn-row wrap" style={{ marginTop: 10 }}>
+              {confirmReset ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-xs"
+                    disabled={!isConnected || resetting}
+                    onClick={async () => {
+                      setResetting(true);
+                      try {
+                        await onResetGig(true);
+                        setConfirmReset(false);
+                      } finally {
+                        setResetting(false);
+                      }
+                    }}
+                  >
+                    {resetting ? 'Resetting…' : 'Confirm: Clear Queue & Close Show'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={!isConnected || resetting}
+                    onClick={async () => {
+                      setResetting(true);
+                      try {
+                        await onResetGig(false);
+                        setConfirmReset(false);
+                      } finally {
+                        setResetting(false);
+                      }
+                    }}
+                  >
+                    Clear Queue Only (Stay Open)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!isConnected}
+                  onClick={() => setConfirmReset(true)}
+                >
+                  🌙 End of Night / Reset Gig Now
+                </button>
+              )}
             </div>
           </div>
         </div>

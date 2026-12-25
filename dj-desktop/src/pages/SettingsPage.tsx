@@ -89,6 +89,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vdjAutoCallEnabled, setVdjAutoCallEnabled] = useState(
     settings.vdjAutoCallEnabled !== false
   );
+  const [vdjQueueTarget, setVdjQueueTarget] = useState<'karaoke' | 'sidelist' | 'decks'>(
+    settings.vdjQueueTarget || 'karaoke'
+  );
+  const [autoApproveLibraryHits, setAutoApproveLibraryHits] = useState(
+    Boolean(settings.autoApproveLibraryHits)
+  );
+  const [smartFairRotation, setSmartFairRotation] = useState(
+    settings.smartFairRotation !== false
+  );
   const [ytCookiesBrowser, setYtCookiesBrowser] = useState<
     '' | 'firefox' | 'edge' | 'chrome' | 'brave'
   >(settings.ytCookiesBrowser || '');
@@ -150,6 +159,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       vdjDocsDir: vdjDocsDir.trim(),
       vdjNetworkUrl: vdjNetworkUrl.trim(),
       vdjAutoCallEnabled,
+      vdjQueueTarget,
+      autoApproveLibraryHits,
+      smartFairRotation,
       ytCookiesBrowser,
       ytCookiesFile: ytCookiesFile.trim(),
     });
@@ -559,10 +571,59 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onChange={(e) => setVdjAutoCallEnabled(e.target.checked)}
               />
               <span>
-                <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Double-clicking / loading a
-                singer&apos;s song onto Deck 1 or 2 automatically buzzes their phone (&ldquo;It&apos;s
-                Your Turn!&rdquo;), alerts the next singer (&ldquo;Up Next!&rdquo;), and marks the
-                previous song Done.
+                <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Loading a singer&apos;s song
+                onto Deck A/B waits 6 seconds (accidental-drag protection!), then buzzes their phone
+                (&ldquo;It&apos;s Your Turn!&rdquo;), pre-cues Up Next, marks Done, and auto-detects
+                no-shows.
+              </span>
+            </label>
+
+            <label className="field">
+              <span>VirtualDJ Queue Target (Works With or Without Karaoke Mode!)</span>
+              <select
+                value={vdjQueueTarget}
+                onChange={(e) =>
+                  setVdjQueueTarget(e.target.value as 'karaoke' | 'sidelist' | 'decks')
+                }
+              >
+                <option value="karaoke">
+                  🎤 VirtualDJ Karaoke Mode (Adds to Karaoke tab + Singer Name &amp; Booth Notes)
+                </option>
+                <option value="sidelist">
+                  📋 VirtualDJ Sidelist (Great when NOT using Karaoke Mode!)
+                </option>
+                <option value="decks">
+                  💿 Direct Decks Only (Load straight onto Deck A/B from Curzaoke)
+                </option>
+              </select>
+              <span className="muted-xs">
+                Deck Auto-Call works in all 3 modes — even if Karaoke Mode is closed!
+              </span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={autoApproveLibraryHits}
+                onChange={(e) => setAutoApproveLibraryHits(e.target.checked)}
+              />
+              <span>
+                <strong>Auto-Approve Library Hits:</strong> Songs already in your local library
+                auto-approve &amp; push straight into VirtualDJ (duets &amp; YouTube requests still
+                wait for you in Inbox).
+              </span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={smartFairRotation}
+                onChange={(e) => setSmartFairRotation(e.target.checked)}
+              />
+              <span>
+                <strong>Smart Fair Rotation (&ldquo;Smart Insert&rdquo;):</strong> Automatically
+                places 1st-time singers ahead of repeat singers tonight &amp; tags song count in
+                VirtualDJ&apos;s Comment column.
               </span>
             </label>
 

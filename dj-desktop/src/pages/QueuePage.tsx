@@ -33,10 +33,15 @@ interface QueuePageProps {
   blockedGuests: BlockedGuestDoc[];
   vdjLiveConnected: boolean;
   vdjAutoCallEnabled: boolean;
+  vdjQueueTarget: 'karaoke' | 'sidelist' | 'decks';
   vdjQrVisible: boolean;
   vdjBannerText: string;
   vdjOverlayTheme: VdjOverlayTheme;
   vdjBannerFont: VdjBannerFont;
+  pendingGraceCall: { reqId: string; singerName: string; deckLetter: 'A' | 'B'; secondsLeft: number } | null;
+  onCancelGraceCall: () => void;
+  onChangeVdjQueueTarget: (target: 'karaoke' | 'sidelist' | 'decks') => Promise<void>;
+  onLoadNextFreeDeck: () => Promise<void>;
   onToggleVdjAutoCall: () => Promise<void>;
   onToggleVdjQr: () => Promise<void>;
   onSendVdjBanner: (
@@ -71,10 +76,15 @@ export const QueuePage: React.FC<QueuePageProps> = ({
   blockedGuests,
   vdjLiveConnected,
   vdjAutoCallEnabled,
+  vdjQueueTarget,
   vdjQrVisible,
   vdjBannerText,
   vdjOverlayTheme,
   vdjBannerFont,
+  pendingGraceCall,
+  onCancelGraceCall,
+  onChangeVdjQueueTarget,
+  onLoadNextFreeDeck,
   onToggleVdjAutoCall,
   onToggleVdjQr,
   onSendVdjBanner,
@@ -249,7 +259,29 @@ export const QueuePage: React.FC<QueuePageProps> = ({
           <div className="btn-row wrap" style={{ gap: 6 }}>
             <button
               type="button"
-              className={`btn btn-xs ${vdjQrVisible ? 'btn-danger' : 'btn-primary'}`}
+              className="btn btn-primary btn-xs"
+              onClick={onLoadNextFreeDeck}
+              disabled={!activeQueue.some((r) => r.status === 'approved' && r.localFilePath)}
+              title="Safely loads the next waiting singer onto whichever deck (A or B) is NOT currently playing — zero accidental cutoffs!"
+            >
+              <Disc3 size={12} /> Load Free Deck
+            </button>
+            <select
+              value={vdjQueueTarget}
+              onChange={(e) =>
+                onChangeVdjQueueTarget(e.target.value as 'karaoke' | 'sidelist' | 'decks')
+              }
+              aria-label="VirtualDJ Queue Target"
+              className="vdj-mini-select"
+              title="Choose where Curzaoke sends approved songs in VirtualDJ (works even without Karaoke Mode!)"
+            >
+              <option value="karaoke">🎤 Karaoke Tab</option>
+              <option value="sidelist">📋 Sidelist</option>
+              <option value="decks">💿 Decks Only</option>
+            </select>
+            <button
+              type="button"
+              className={`btn btn-xs ${vdjQrVisible ? 'btn-danger' : 'btn-secondary'}`}
               disabled={togglingQr}
               onClick={async () => {
                 setTogglingQr(true);
@@ -269,13 +301,13 @@ export const QueuePage: React.FC<QueuePageProps> = ({
               onClick={onToggleVdjVideo}
               title="Activate / Toggle VirtualDJ Master Video output"
             >
-              <Tv size={12} /> Video ON/OFF
+              <Tv size={12} /> Video
             </button>
             <button
               type="button"
               className={`btn btn-xs ${vdjAutoCallEnabled ? 'btn-primary' : 'btn-secondary'}`}
               onClick={onToggleVdjAutoCall}
-              title="Auto-Call Singer when you load their song onto Deck A or B in VirtualDJ"
+              title="Auto-Call Singer when you load their song onto Deck A or B in VirtualDJ (6s accidental-drag grace window!)"
             >
               <Radio size={12} /> Auto-Call {vdjAutoCallEnabled ? 'ON' : 'OFF'}
             </button>
@@ -285,10 +317,36 @@ export const QueuePage: React.FC<QueuePageProps> = ({
               onClick={() => setVdjTextOpen((v) => !v)}
               title="Show or hide Live VDJ Screen Text Box"
             >
-              <Type size={12} /> Text FX
+              <Type size={12} /> Banner
             </button>
           </div>
         </div>
+
+        {pendingGraceCall ? (
+          <div
+            className="row-between"
+            style={{
+              padding: '6px 10px',
+              borderRadius: 9,
+              background: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.4)',
+              fontSize: '0.78rem',
+            }}
+          >
+            <span>
+              ⏳ Deck {pendingGraceCall.deckLetter} loaded — calling{' '}
+              <strong>{pendingGraceCall.singerName}</strong> in {pendingGraceCall.secondsLeft}s…
+              (swap track if accidental!)
+            </span>
+            <button
+              type="button"
+              className="btn btn-danger btn-xs"
+              onClick={onCancelGraceCall}
+            >
+              Cancel Alert
+            </button>
+          </div>
+        ) : null}
 
         {vdjTextOpen ? (
           <div className="vdj-stage-text-panel">

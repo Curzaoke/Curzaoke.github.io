@@ -9,7 +9,10 @@ export interface VdjQueueTrack {
   artist: string;
   songTitle: string;
   filePath: string;
+  comment?: string;
 }
+
+export type VdjQueueTarget = 'karaoke' | 'sidelist' | 'decks';
 
 function escapeXmlTag(val: string): string {
   return val
@@ -299,19 +302,33 @@ async function runVdjBestEffort(networkUrl: string, scripts: string[]): Promise<
 export async function sendTrackToVirtualDjKaraoke(
   networkUrl: string,
   filePath: string,
-  singerName: string
+  singerName: string,
+  comment = '',
+  target: VdjQueueTarget = 'karaoke'
 ): Promise<{ ok: boolean; responseText: string }> {
+  if (target === 'decks') {
+    return { ok: true, responseText: 'direct-decks-only' };
+  }
   const safePath = filePath.replace(/"/g, '').trim();
   const safeSinger = (singerName || 'Guest').replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
-  // Step 1: Add the actual media file directly to VirtualDJ's Karaoke queue
-  const res = await executeVirtualDjScript(networkUrl, `karaoke_add "${safePath}"`);
-  // Step 2: Give VirtualDJ a brief tick to append the row, then tag the Singer Name cleanly
+  const safeComment = comment.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110);
+
+  const addCmd = target === 'sidelist' ? `sidelist_add "${safePath}"` : `karaoke_add "${safePath}"`;
+  const winCmd = target === 'sidelist' ? 'browser_window sidelist' : 'browser_window karaoke';
+
+  // Step 1: Add the actual media file directly to VirtualDJ's Karaoke tab (or Sidelist)
+  const res = await executeVirtualDjScript(networkUrl, addCmd);
+  // Step 2: Pause briefly so VirtualDJ appends the row, then tag Singer Name + Booth Fairness Comment!
   await new Promise((r) => setTimeout(r, 140));
-  await runVdjBestEffort(networkUrl, [
-    'browser_window karaoke',
+  const tagCmds = [
+    winCmd,
     'browser_scroll bottom',
     `browsed_song "singer" "${safeSinger}"`,
-  ]).catch(() => {});
+  ];
+  if (safeComment) {
+    tagCmds.push(`browsed_song "comment" "${safeComment}"`);
+  }
+  await runVdjBestEffort(networkUrl, tagCmds).catch(() => {});
   return res;
 }
 

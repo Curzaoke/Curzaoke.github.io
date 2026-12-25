@@ -46,6 +46,7 @@ import {
   pollCloudBooth,
   publishCatalogToCloud,
   reportSnippetError,
+  resetCloudGig,
   unblockGuestById,
   updateCloudGig,
   updateCloudRequest,
@@ -1184,6 +1185,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('cloud:deleteRequest', (_e, requestId: string) => deleteCloudRequest(requestId));
 
+  ipcMain.handle('cloud:resetGig', (_e, options?: { closeRequests?: boolean }) =>
+    resetCloudGig(options)
+  );
+
   ipcMain.handle(
     'cloud:blockGuest',
     (_e, requestId: string, options?: { permanent?: boolean; reason?: string }) =>
@@ -1294,7 +1299,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle('vdj:sendTrack', async (_e, item: VdjQueueTrack) => {
     const settings = loadSettings();
     const mediaPath = resolveDraggableMediaPath(item.filePath) || path.resolve(item.filePath);
-    return sendTrackToVirtualDjKaraoke(settings.vdjNetworkUrl, mediaPath, item.singerName);
+    return sendTrackToVirtualDjKaraoke(
+      settings.vdjNetworkUrl,
+      mediaPath,
+      item.singerName,
+      item.comment || '',
+      settings.vdjQueueTarget || 'karaoke'
+    );
   });
 
   ipcMain.handle('vdj:loadDeck', async (_e, payload: { deck: 1 | 2; filePath: string }) => {

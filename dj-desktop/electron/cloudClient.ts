@@ -203,3 +203,15 @@ export async function reportSnippetError(videoId: string, error: string): Promis
     body: JSON.stringify({ error }),
   });
 }
+
+export async function resetCloudGig(options?: { closeRequests?: boolean }): Promise<{
+  ok: boolean;
+  clearedRequests: number;
+  gig: GigPublicDoc;
+  pin: string;
+}> {
+  return cloudRequest('/api/gig/reset', {
+    method: 'POST',
+    body: JSON.stringify({ closeRequests: Boolean(options?.closeRequests) }),
+  });
+}

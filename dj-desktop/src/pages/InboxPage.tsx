@@ -28,6 +28,8 @@ interface InboxPageProps {
   singerFairness: Record<string, SingerFairnessInfo>;
   isConnected: boolean;
   vdjLiveConnected: boolean;
+  autoApproveLibraryHits: boolean;
+  onToggleAutoApprove: () => Promise<void>;
   downloadingReqId: string | null;
   onApprove: (req: ResolvedRequest, options?: { forceHostDuet?: boolean }) => Promise<void>;
   onDecline: (req: ResolvedRequest, reason: string) => Promise<void>;
@@ -51,6 +53,8 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   singerFairness,
   isConnected,
   vdjLiveConnected,
+  autoApproveLibraryHits,
+  onToggleAutoApprove,
   downloadingReqId,
   onApprove,
   onDecline,
@@ -92,6 +96,15 @@ export const InboxPage: React.FC<InboxPageProps> = ({
           </p>
         </div>
         <div className="btn-row wrap">
+          <button
+            type="button"
+            className={`btn btn-sm ${autoApproveLibraryHits ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={onToggleAutoApprove}
+            title="When ON, incoming songs already in your local library auto-approve and push straight to VirtualDJ!"
+          >
+            <CheckCircle2 size={14} /> Auto-Approve Library:{' '}
+            {autoApproveLibraryHits ? 'ON' : 'OFF'}
+          </button>
           {pendingRequests.length > 1 ? (
             <button
               type="button"

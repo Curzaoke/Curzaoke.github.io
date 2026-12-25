@@ -105,6 +105,7 @@ export const App: React.FC = () => {
       lastPosition: number;
       isMoving: boolean;
       stageCalled: boolean;
+      stageCalledAt: number;
       upNextSent: boolean;
     };
     2: {
@@ -117,10 +118,24 @@ export const App: React.FC = () => {
       lastPosition: number;
       isMoving: boolean;
       stageCalled: boolean;
+      stageCalledAt: number;
       upNextSent: boolean;
     };
   } | null>(null);
+  const [pendingGraceCall, setPendingGraceCall] = useState<{
+    reqId: string;
+    singerName: string;
+    deckLetter: 'A' | 'B';
+    secondsLeft: number;
+  } | null>(null);
+  const graceTimerRef = useRef<{
+    timeoutId: number;
+    intervalId: number;
+    reqId: string;
+    deck: 1 | 2;
+  } | null>(null);
   const autoCalledIdsRef = useRef<Set<string>>(new Set());
+  const autoApprovedIdsRef = useRef<Set<string>>(new Set());
   const autoPushedDuetIdsRef = useRef<Set<string>>(new Set());
   const knownDuetPartnerIdsRef = useRef<Set<string>>(new Set());
   const duetWatchSeededRef = useRef(false);
@@ -371,20 +386,6 @@ export const App: React.FC = () => {
     [resolvedRequests]
   );
 
-  const activeQueue = useMemo(() => {
-    const playing = resolvedRequests.filter((r) => r.status === 'playing');
-    const approved = resolvedRequests.filter((r) => r.status === 'approved');
-    return [...playing, ...approved];
-  }, [resolvedRequests]);
-
-  const historyRequests = useMemo(
-    () =>
-      resolvedRequests
-        .filter((r) => r.status === 'done' || r.status === 'declined')
-        .sort((a, b) => b.updatedAt - a.updatedAt),
-    [resolvedRequests]
-  );
-
   // Rotation Fairness Indicator: count songs per device (guestUid) AND singer name tonight!
   const singerFairness = useMemo(() => {
     const map: Record<string, SingerFairnessInfo> = {};
@@ -408,6 +409,56 @@ export const App: React.FC = () => {
     }
     return map;
   }, [resolvedRequests]);
+
+  const getFairnessForReq = (req: ResolvedRequest): SingerFairnessInfo => {
+    if (req.guestUid && req.guestUid !== 'dj_booth' && req.guestUid !== 'local_tester') {
+      const byUid = singerFairness[`uid:${req.guestUid}`];
+      if (byUid) return byUid;
+    }
+    return (
+      singerFairness[req.singerName.trim().toLowerCase()] ?? {
+        sungOrQueuedTonight: 0,
+        completedTonight: 0,
+      }
+    );
+  };
+
+  const buildVdjBoothComment = (req: ResolvedRequest): string => {
+    const fair = getFairnessForReq(req);
+    const prevCount = fair.completedTonight;
+    const countLabel =
+      prevCount <= 0
+        ? '1st song tonight'
+        : prevCount === 1
+          ? 'Sang 1x tonight'
+          : `Sang ${prevCount}x tonight`;
+    const parts = [countLabel];
+    if (req.duetPartnerName) parts.push(`Duet w/ ${req.duetPartnerName}`);
+    if (req.notes?.trim()) parts.push(req.notes.trim().slice(0, 50));
+    return parts.join(' • ');
+  };
+
+  const activeQueue = useMemo(() => {
+    const playing = resolvedRequests.filter((r) => r.status === 'playing');
+    const approved = resolvedRequests.filter((r) => r.status === 'approved');
+    if (settings?.smartFairRotation !== false) {
+      approved.sort((a, b) => {
+        const fa = getFairnessForReq(a).completedTonight;
+        const fb = getFairnessForReq(b).completedTonight;
+        if (fa !== fb) return fa - fb;
+        return a.createdAt - b.createdAt;
+      });
+    }
+    return [...playing, ...approved];
+  }, [resolvedRequests, singerFairness, settings?.smartFairRotation]);
+
+  const historyRequests = useMemo(
+    () =>
+      resolvedRequests
+        .filter((r) => r.status === 'done' || r.status === 'declined')
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [resolvedRequests]
+  );
 
   const activeSourcingRequest = useMemo(
     () => resolvedRequests.find((r) => r.id === sourcingRequestId) ?? null,
@@ -480,12 +531,21 @@ export const App: React.FC = () => {
     try {
       await window.karaokeApi.sendTrackToVdj({
         id: req.id,
-        singerName: req.singerName,
+        singerName: req.duetPartnerName
+          ? `${req.singerName} & ${req.duetPartnerName}`
+          : req.singerName,
         artist: req.artist,
         songTitle: req.songTitle,
         filePath: req.localFilePath,
+        comment: buildVdjBoothComment(req),
       });
-      notify(`🎤 Sent "${req.songTitle}" (${req.singerName}) straight to VirtualDJ Karaoke Queue!`);
+      const targetLabel =
+        settings?.vdjQueueTarget === 'sidelist'
+          ? 'VirtualDJ Sidelist'
+          : settings?.vdjQueueTarget === 'decks'
+            ? 'Curzaoke Queue (Direct Decks mode)'
+            : 'VirtualDJ Karaoke Queue';
+      notify(`🎤 Sent "${req.songTitle}" (${req.singerName}) to ${targetLabel}!`);
     } catch (err) {
       notify(
         err instanceof Error
@@ -692,8 +752,12 @@ export const App: React.FC = () => {
       djNote: isHostDuet ? 'HOST_DUET::The DJ is joining you for the duet!' : '',
     });
 
-    // Smooth workflow: approving a ready track automatically pushes it straight into VirtualDJ's Karaoke Queue!
-    if (req.localFilePath && settings?.vdjNetworkUrl?.trim()) {
+    // Smooth workflow: approving a ready track automatically pushes it straight into VirtualDJ (Karaoke or Sidelist) with booth notes!
+    if (
+      req.localFilePath &&
+      settings?.vdjNetworkUrl?.trim() &&
+      settings.vdjQueueTarget !== 'decks'
+    ) {
       try {
         await window.karaokeApi.sendTrackToVdj({
           id: req.id,
@@ -701,8 +765,10 @@ export const App: React.FC = () => {
           artist: req.artist,
           songTitle: req.songTitle,
           filePath: req.localFilePath,
+          comment: buildVdjBoothComment(req),
         });
-        notify(`✅ Approved & pushed "${req.songTitle}" (${singerLabel}) straight to VirtualDJ Karaoke!`);
+        const dest = settings.vdjQueueTarget === 'sidelist' ? 'VirtualDJ Sidelist' : 'VirtualDJ Karaoke';
+        notify(`✅ Approved & pushed "${req.songTitle}" (${singerLabel}) to ${dest}!`);
         return;
       } catch {
         // VirtualDJ may not be open right now — still approved in Curzaoke Queue cleanly
@@ -993,6 +1059,91 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleLoadNextFreeDeck = async () => {
+    const nextReq = activeQueue.find((r) => r.status === 'approved' && Boolean(r.localFilePath));
+    if (!nextReq) {
+      notify('No ready waiting singers in the queue yet.');
+      return;
+    }
+    const d1Busy = Boolean(deckTrackersRef.current?.[1]?.isMoving);
+    const d2Busy = Boolean(deckTrackersRef.current?.[2]?.isMoving);
+    let targetDeck: 1 | 2 = 1;
+    if (d1Busy && !d2Busy) targetDeck = 2;
+    else if (!d1Busy && d2Busy) targetDeck = 1;
+    else if (!d1Busy && !d2Busy) {
+      // Both idle: prefer empty deck, otherwise Deck A
+      targetDeck = !deckTrackersRef.current?.[1]?.filePath
+        ? 1
+        : !deckTrackersRef.current?.[2]?.filePath
+          ? 2
+          : 1;
+    } else {
+      notify('Both Deck A and Deck B are currently playing — wait for one to finish!');
+      return;
+    }
+    await handleLoadToVdjDeck(nextReq, targetDeck);
+  };
+
+  const handleResetGig = async (closeRequests: boolean) => {
+    if (!cloudConnected) return;
+    try {
+      const res = await window.karaokeApi.resetCloudGig({ closeRequests });
+      setGig(res.gig);
+      setCurrentPin(res.pin);
+      setRemoteRequests([]);
+      autoCalledIdsRef.current.clear();
+      autoApprovedIdsRef.current.clear();
+      autoPushedDuetIdsRef.current.clear();
+      knownDuetPartnerIdsRef.current.clear();
+      notify(
+        closeRequests
+          ? `🌙 Night wrapped! Cleared ${res.clearedRequests} request(s), reset Tonight bans & closed show (Perma-Bans kept).`
+          : `✨ Cleared ${res.clearedRequests} request(s) & Tonight bans — ready for a fresh set!`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not reset gig.');
+    }
+  };
+
+  const cancelPendingGraceCall = () => {
+    if (graceTimerRef.current) {
+      window.clearTimeout(graceTimerRef.current.timeoutId);
+      window.clearInterval(graceTimerRef.current.intervalId);
+      graceTimerRef.current = null;
+    }
+    setPendingGraceCall(null);
+  };
+
+  const scheduleGraceStageCall = (req: ResolvedRequest, deck: 1 | 2) => {
+    cancelPendingGraceCall();
+    const deckLetter: 'A' | 'B' = deck === 1 ? 'A' : 'B';
+    const graceSec = 6;
+    setPendingGraceCall({
+      reqId: req.id,
+      singerName: req.singerName,
+      deckLetter,
+      secondsLeft: graceSec,
+    });
+    const started = Date.now();
+    const intervalId = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((graceSec * 1000 - (Date.now() - started)) / 1000));
+      setPendingGraceCall((prev) => (prev && prev.reqId === req.id ? { ...prev, secondsLeft: left } : prev));
+    }, 500);
+    const timeoutId = window.setTimeout(async () => {
+      window.clearInterval(intervalId);
+      graceTimerRef.current = null;
+      setPendingGraceCall(null);
+      const slot = deckTrackersRef.current?.[deck];
+      if (!slot || slot.reqId !== req.id || slot.stageCalled) return;
+      slot.stageCalled = true;
+      slot.stageCalledAt = Date.now();
+      autoCalledIdsRef.current.add(req.id);
+      await handleCallSinger(req).catch(() => {});
+      notify(`🎤 Deck ${deckLetter} locked in → Called ${req.singerName} to the stage!`);
+    }, graceSec * 1000);
+    graceTimerRef.current = { timeoutId, intervalId, reqId: req.id, deck };
+  };
+
   const pushBroadcastStageOverlay = async (opts: {
     showQr: boolean;
     bannerText: string;
@@ -1109,6 +1260,21 @@ export const App: React.FC = () => {
     }
   }, [resolvedRequests, cloudConnected]);
 
+  // Auto-Approve Library Hits (Zero-Touch Booth Mode):
+  // When enabled, incoming pending requests already in the local library (and not waiting for a duet partner)
+  // are automatically approved & pushed straight into VirtualDJ!
+  useEffect(() => {
+    if (!settings?.autoApproveLibraryHits) return;
+    for (const r of pendingRequests) {
+      if (autoApprovedIdsRef.current.has(r.id)) continue;
+      const waitingForDuet = Boolean(r.seekingDuet && !r.duetPartnerName);
+      if (r.localFilePath && !waitingForDuet) {
+        autoApprovedIdsRef.current.add(r.id);
+        handleApprove(r).catch(() => {});
+      }
+    }
+  }, [pendingRequests, settings?.autoApproveLibraryHits]);
+
   // Keep activeQueueRef fresh for the VirtualDJ Dual-Deck Intelligence without restarting its interval
   useEffect(() => {
     activeQueueRef.current = activeQueue;
@@ -1203,6 +1369,7 @@ export const App: React.FC = () => {
               lastPosition: d1.position,
               isMoving: d1.isAudible,
               stageCalled: false,
+              stageCalledAt: 0,
               upNextSent: false,
             },
             2: {
@@ -1215,6 +1382,7 @@ export const App: React.FC = () => {
               lastPosition: d2.position,
               isMoving: d2.isAudible,
               stageCalled: false,
+              stageCalledAt: 0,
               upNextSent: false,
             },
           };
@@ -1256,6 +1424,11 @@ export const App: React.FC = () => {
           const otherSlot = trackers[otherNum];
 
           if (currPath !== slot.filePath) {
+            // If an accidental-drag grace timer was running on THIS deck, cancel it silently!
+            if (graceTimerRef.current && graceTimerRef.current.deck === num) {
+              cancelPendingGraceCall();
+            }
+
             // 1. Check what happened to the PREVIOUS singer on this deck!
             if (autoOn && slot.reqId && slot.reqId !== otherSlot.reqId) {
               const prevReq = queueSnapshot.find((r) => r.id === slot.reqId);
@@ -1264,17 +1437,29 @@ export const App: React.FC = () => {
                   await mutateRequest(prevReq, { status: 'done' }).catch(() => {});
                   notify(`✅ ${prevReq.singerName} finished on Deck ${deckLetter} — marked Done!`);
                 } else if (slot.stageCalled) {
-                  // Replaced BEFORE playing -> Singer was a NO-SHOW!
-                  await handleMissedStage(prevReq).catch(() => {});
-                  notify(
-                    `⏭️ ${prevReq.singerName} replaced before playing — sent Missed Stage alert!`
-                  );
+                  const waitedMs = slot.stageCalledAt ? Date.now() - slot.stageCalledAt : 60_000;
+                  if (waitedMs >= 45_000) {
+                    // Called 45s+ ago and replaced BEFORE playing -> real No-Show!
+                    await handleMissedStage(prevReq).catch(() => {});
+                    notify(
+                      `⏭️ ${prevReq.singerName} replaced after ${Math.round(waitedMs / 1000)}s — sent Missed Stage alert!`
+                    );
+                  } else {
+                    // Swapped within 45s -> accidental deck drop! Quietly return them to Approved queue!
+                    autoCalledIdsRef.current.delete(prevReq.id);
+                    await mutateRequest(prevReq, { status: 'approved', djNote: '' }).catch(() => {});
+                    notify(
+                      `↩️ Swapped Deck ${deckLetter} quickly — kept ${prevReq.singerName} safely in queue (no Missed Stage sent).`
+                    );
+                  }
                 }
               }
             }
 
             // 2. Match the NEW track loaded onto this deck
             const matched = matchQueueRequest(snap, queueSnapshot, otherSlot.reqId);
+            const alreadyPlaying =
+              matched?.status === 'playing' || (matched ? autoCalledIdsRef.current.has(matched.id) : false);
             const nextSlot = {
               filePath: currPath,
               reqId: matched?.id ?? null,
@@ -1284,7 +1469,8 @@ export const App: React.FC = () => {
               peakPosition: snap.position,
               lastPosition: snap.position,
               isMoving: snap.isAudible,
-              stageCalled: matched?.status === 'playing' || (matched ? autoCalledIdsRef.current.has(matched.id) : false),
+              stageCalled: alreadyPlaying,
+              stageCalledAt: alreadyPlaying ? Date.now() : 0,
               upNextSent: Boolean(matched?.djNote?.startsWith('UP_NEXT::')),
             };
             trackers[num] = nextSlot;
@@ -1301,14 +1487,18 @@ export const App: React.FC = () => {
                 notify(
                   `⚡ Deck ${deckLetter} pre-cued → Sent "Up Next!" to ${matched.singerName} (waiting for Deck ${otherLetter} to finish)`
                 );
-              } else {
-                // Other deck is idle -> call them straight to stage!
+              } else if (nextSlot.isMoving) {
+                // Already playing right away -> buzz immediately!
                 nextSlot.stageCalled = true;
+                nextSlot.stageCalledAt = Date.now();
                 autoCalledIdsRef.current.add(matched.id);
                 await handleCallSinger(matched).catch(() => {});
                 notify(
-                  `🎤 Deck ${deckLetter} loaded → Auto-called ${matched.singerName} to the stage!`
+                  `🎤 Deck ${deckLetter} playing → Auto-called ${matched.singerName} to the stage!`
                 );
+              } else {
+                // Loaded onto idle deck (not yet playing) -> 6-second accidental-drag grace window!
+                scheduleGraceStageCall(matched, num);
               }
             }
           }
@@ -1324,11 +1514,15 @@ export const App: React.FC = () => {
             const otherSlot = trackers[otherNum];
             const snap = deckSnapMap[num];
 
-            // A) If a pre-cued deck starts playing -> immediately ensure its singer is Called to Stage!
+            // A) If a pre-cued or grace-waiting deck starts playing -> buzz immediately!
             if (slot.isMoving && slot.reqId && !slot.stageCalled) {
+              if (graceTimerRef.current && graceTimerRef.current.deck === num) {
+                cancelPendingGraceCall();
+              }
               const req = queueSnapshot.find((r) => r.id === slot.reqId);
               if (req && req.status === 'approved') {
                 slot.stageCalled = true;
+                slot.stageCalledAt = Date.now();
                 autoCalledIdsRef.current.add(req.id);
                 await handleCallSinger(req).catch(() => {});
                 notify(`🎤 Deck ${deckLetter} started → Called ${req.singerName} to the stage!`);
@@ -1360,6 +1554,7 @@ export const App: React.FC = () => {
                   const nextReq = queueSnapshot.find((r) => r.id === otherSlot.reqId);
                   if (nextReq && nextReq.status === 'approved') {
                     otherSlot.stageCalled = true;
+                    otherSlot.stageCalledAt = Date.now();
                     autoCalledIdsRef.current.add(nextReq.id);
                     await handleCallSinger(nextReq).catch(() => {});
                     notify(
@@ -1485,7 +1680,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.2.1</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.3.0</span>
           </span>
           {!vdjDockActive ? (
             <>
@@ -1838,6 +2033,10 @@ export const App: React.FC = () => {
               singerFairness={singerFairness}
               isConnected={cloudConnected}
               vdjLiveConnected={vdjLiveConnected}
+              autoApproveLibraryHits={Boolean(settings.autoApproveLibraryHits)}
+              onToggleAutoApprove={() =>
+                handleSaveSettings({ autoApproveLibraryHits: !settings.autoApproveLibraryHits })
+              }
               downloadingReqId={downloadingReqId}
               onApprove={handleApprove}
               onDecline={handleDecline}
@@ -1855,10 +2054,18 @@ export const App: React.FC = () => {
               blockedGuests={blockedGuests}
               vdjLiveConnected={vdjLiveConnected}
               vdjAutoCallEnabled={settings.vdjAutoCallEnabled !== false}
+              vdjQueueTarget={settings.vdjQueueTarget || 'karaoke'}
               vdjQrVisible={vdjQrVisible}
               vdjBannerText={vdjBannerText}
               vdjOverlayTheme={vdjOverlayTheme}
               vdjBannerFont={vdjBannerFont}
+              pendingGraceCall={pendingGraceCall}
+              onCancelGraceCall={() => {
+                cancelPendingGraceCall();
+                notify('Cancelled stage alert (safe to swap deck track!).');
+              }}
+              onChangeVdjQueueTarget={(target) => handleSaveSettings({ vdjQueueTarget: target })}
+              onLoadNextFreeDeck={handleLoadNextFreeDeck}
               onToggleVdjAutoCall={() =>
                 handleSaveSettings({ vdjAutoCallEnabled: settings.vdjAutoCallEnabled === false })
               }
@@ -1914,6 +2121,7 @@ export const App: React.FC = () => {
               isConnected={cloudConnected}
               onSaveSettings={handleSaveSettings}
               onUpdateGigControls={handleUpdateGigControls}
+              onResetGig={handleResetGig}
               onNotify={notify}
             />
           ) : null}

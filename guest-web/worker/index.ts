@@ -389,6 +389,48 @@ async function isDjAuthorized(request: Request, env: WorkerEnv): Promise<boolean
   return timingSafeStringEqual(token, env.DJ_ADMIN_KEY.trim());
 }
 
+/**
+ * Computes the most recent 12:00 PM (Noon UTC) cutoff.
+ * A gig running Friday 8 PM -> Saturday 2 AM stays strictly AFTER Friday 12:00 PM,
+ * then automatically resets clean once Saturday 12:00 PM passes!
+ */
+function getMostRecentNoonUtcMs(nowMs: number): number {
+  const d = new Date(nowMs);
+  const todayNoon = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12, 0, 0, 0);
+  return nowMs >= todayNoon ? todayNoon : todayNoon - 24 * 60 * 60 * 1000;
+}
+
+async function maybeAutoResetAfterNoon(db: D1Database, gigId: string, nowMs: number): Promise<void> {
+  const cutoff = getMostRecentNoonUtcMs(nowMs);
+  try {
+    const del = await db
+      .prepare(`DELETE FROM requests WHERE gig_id = ? AND created_at < ?`)
+      .bind(gigId, cutoff)
+      .run();
+    const deletedCount = Number((del.meta as { changes?: number } | undefined)?.changes ?? 0);
+    if (deletedCount > 0) {
+      await db
+        .prepare(
+          `UPDATE blocked_guests SET active = 0, unblocked_at = ?
+           WHERE gig_id = ? AND active = 1 AND permanent = 0 AND created_at < ?`
+        )
+        .bind(nowMs, gigId, cutoff)
+        .run()
+        .catch(() => {});
+      await db
+        .prepare(
+          `UPDATE gigs SET last_call_ends_at = 0, last_call_message = '', updated_at = ?
+           WHERE gig_id = ? AND last_call_ends_at > 0 AND last_call_ends_at < ?`
+        )
+        .bind(nowMs, gigId, nowMs)
+        .run()
+        .catch(() => {});
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 async function ensureGigRow(db: D1Database, gigId: string): Promise<GigRow> {
   const existing = await db
     .prepare('SELECT * FROM gigs WHERE gig_id = ?')
@@ -832,6 +874,7 @@ export default {
 
       if (path === '/api/gig') {
         if (request.method === 'GET') {
+          await maybeAutoResetAfterNoon(env.DB, gigId, Date.now());
           const [row, stageRow, countRow, duetRows] = await Promise.all([
             ensureGigRow(env.DB, gigId),
             env.DB.prepare(
@@ -1058,6 +1101,53 @@ export default {
         }
       }
 
+      // 2b. 1-Click End of Night / Reset Gig (clears tonight's queue & tonight-only bans; keeps Perma-Bans!)
+      if (path === '/api/gig/reset' && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const body = await readJsonBody<{ closeRequests?: boolean }>(request);
+        const now = Date.now();
+        await ensureGigRow(env.DB, gigId);
+
+        const delRes = await env.DB.prepare(`DELETE FROM requests WHERE gig_id = ?`)
+          .bind(gigId)
+          .run();
+        const clearedRequests = Number(
+          (delRes.meta as { changes?: number } | undefined)?.changes ?? 0
+        );
+
+        await env.DB.prepare(
+          `UPDATE blocked_guests SET active = 0, unblocked_at = ?
+           WHERE gig_id = ? AND active = 1 AND permanent = 0`
+        )
+          .bind(now, gigId)
+          .run()
+          .catch(() => {});
+
+        if (body.closeRequests) {
+          await env.DB.prepare(
+            `UPDATE gigs SET accepting_requests = 0, last_call_ends_at = 0, last_call_message = '', updated_at = ? WHERE gig_id = ?`
+          )
+            .bind(now, gigId)
+            .run();
+        } else {
+          await env.DB.prepare(
+            `UPDATE gigs SET last_call_ends_at = 0, last_call_message = '', updated_at = ? WHERE gig_id = ?`
+          )
+            .bind(now, gigId)
+            .run();
+        }
+
+        const updatedGig = await ensureGigRow(env.DB, gigId);
+        return jsonResponse({
+          ok: true,
+          clearedRequests,
+          gig: toPublicGig(updatedGig),
+          pin: updatedGig.pin,
+        });
+      }
+
       // 3. Catalog (GET from KV, PUT by DJ)
       if (path === '/api/catalog') {
         const kvKey = `catalog:${gigId}`;
@@ -1137,6 +1227,7 @@ export default {
         }
         const now = Date.now();
         await ensureGigRow(env.DB, gigId);
+        await maybeAutoResetAfterNoon(env.DB, gigId, now);
         await env.DB.prepare(`UPDATE gigs SET relay_last_seen = ? WHERE gig_id = ?`)
           .bind(now, gigId)
           .run();

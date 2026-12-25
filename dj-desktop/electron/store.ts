@@ -26,6 +26,9 @@ export interface DjSettings {
   vdjDocsDir: string;
   vdjNetworkUrl: string;
   vdjAutoCallEnabled: boolean;
+  vdjQueueTarget: 'karaoke' | 'sidelist' | 'decks';
+  autoApproveLibraryHits: boolean;
+  smartFairRotation: boolean;
   ytCookiesBrowser: '' | 'firefox' | 'edge' | 'chrome' | 'brave';
   ytCookiesFile: string;
   hasDjAdminKey?: boolean;
@@ -53,6 +56,9 @@ const DEFAULT_SETTINGS: DjSettings = {
   vdjDocsDir: '',
   vdjNetworkUrl: 'http://127.0.0.1:80',
   vdjAutoCallEnabled: true,
+  vdjQueueTarget: 'karaoke',
+  autoApproveLibraryHits: false,
+  smartFairRotation: true,
   ytCookiesBrowser: '',
   ytCookiesFile: '',
 };

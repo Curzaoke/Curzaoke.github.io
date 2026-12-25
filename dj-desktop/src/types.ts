@@ -24,6 +24,9 @@ export interface DjSettings {
   vdjDocsDir: string;
   vdjNetworkUrl: string;
   vdjAutoCallEnabled: boolean;
+  vdjQueueTarget: 'karaoke' | 'sidelist' | 'decks';
+  autoApproveLibraryHits: boolean;
+  smartFairRotation: boolean;
   ytCookiesBrowser: '' | 'firefox' | 'edge' | 'chrome' | 'brave';
   ytCookiesFile: string;
   hasDjAdminKey?: boolean;
@@ -52,6 +55,7 @@ export interface VdjQueueTrack {
   artist: string;
   songTitle: string;
   filePath: string;
+  comment?: string;
 }
 
 export interface YtDlpStatus {
@@ -149,6 +153,12 @@ export interface KaraokeDesktopApi {
     pushResult?: { subscriptions: number; sent: number; failed: number; lastStatus: number } | null;
   }>;
   deleteCloudRequest: (requestId: string) => Promise<{ ok: boolean }>;
+  resetCloudGig: (options?: { closeRequests?: boolean }) => Promise<{
+    ok: boolean;
+    clearedRequests: number;
+    gig: GigPublicDoc;
+    pin: string;
+  }>;
   blockGuestByRequest: (
     requestId: string,
     options?: { permanent?: boolean; reason?: string }
