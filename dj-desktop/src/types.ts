@@ -24,9 +24,11 @@ export interface DjSettings {
   vdjDocsDir: string;
   vdjNetworkUrl: string;
   vdjAutoCallEnabled: boolean;
+  autoNowSingingBanner: boolean;
   vdjQueueTarget: 'karaoke' | 'sidelist' | 'decks';
   autoApproveLibraryHits: boolean;
   smartFairRotation: boolean;
+  setupWizardDone: boolean;
   ytCookiesBrowser: '' | 'firefox' | 'edge' | 'chrome' | 'brave';
   ytCookiesFile: string;
   hasDjAdminKey?: boolean;
@@ -99,6 +101,14 @@ export interface ScanResult {
   scannedAt: string;
 }
 
+export interface DjHostCommand {
+  id: string;
+  action: string;
+  requestId?: string;
+  text?: string;
+  createdAt: number;
+}
+
 export interface BoothPollResponse {
   gig: GigPublicDoc;
   pin: string;
@@ -106,6 +116,7 @@ export interface BoothPollResponse {
   blockedGuests?: BlockedGuestDoc[];
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
   pendingSnippets: Array<{ videoId: string; createdAt: number }>;
+  pendingHostCommands?: DjHostCommand[];
 }
 
 export interface KaraokeDesktopApi {
@@ -261,6 +272,7 @@ export interface KaraokeDesktopApi {
     overlayDir: string;
     guidePath: string;
   }>;
+  installVdjProSkin: () => Promise<{ installedPaths: string[]; primaryPath: string }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (

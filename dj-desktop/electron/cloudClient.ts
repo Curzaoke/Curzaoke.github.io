@@ -9,6 +9,14 @@ import type {
 } from '@karaoke-desk/shared';
 import { loadDjAdminKey, loadSettings } from './store';
 
+export interface DjHostCommand {
+  id: string;
+  action: string;
+  requestId?: string;
+  text?: string;
+  createdAt: number;
+}
+
 export interface BoothPollResponse {
   gig: GigPublicDoc;
   pin: string;
@@ -16,6 +24,7 @@ export interface BoothPollResponse {
   blockedGuests?: BlockedGuestDoc[];
   pendingSearches: Array<{ id: string; query: string; createdAt: number }>;
   pendingSnippets: Array<{ videoId: string; createdAt: number }>;
+  pendingHostCommands?: DjHostCommand[];
 }
 
 function getCloudConfig(): { baseUrl: string; gigId: string; adminKey: string } {

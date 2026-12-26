@@ -34,6 +34,8 @@ interface SettingsPageProps {
   onInstallYtDlp: () => Promise<void>;
   onLaunchSimulator: () => Promise<void>;
   onExportThemePack: () => Promise<void>;
+  onInstallVdjProSkin: () => Promise<void>;
+  onOpenSetupWizard: () => void;
   onSaveSettings: (partial: Partial<DjSettings>) => Promise<void>;
   onSavePromo: (promo: Partial<GigClosedPromo>) => Promise<void>;
   onSaveDjAdminKey: (key: string) => Promise<void>;
@@ -70,6 +72,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onInstallYtDlp,
   onLaunchSimulator,
   onExportThemePack,
+  onInstallVdjProSkin,
+  onOpenSetupWizard,
   onSaveSettings,
   onSavePromo,
   onSaveDjAdminKey,
@@ -92,6 +96,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vdjAutoCallEnabled, setVdjAutoCallEnabled] = useState(
     settings.vdjAutoCallEnabled !== false
   );
+  const [autoNowSingingBanner, setAutoNowSingingBanner] = useState(
+    settings.autoNowSingingBanner !== false
+  );
   const [vdjQueueTarget, setVdjQueueTarget] = useState<'karaoke' | 'sidelist' | 'decks'>(
     settings.vdjQueueTarget || 'karaoke'
   );
@@ -107,6 +114,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [ytCookiesFile, setYtCookiesFile] = useState(settings.ytCookiesFile || '');
   const [vdjTestStatus, setVdjTestStatus] = useState('');
   const [exportingThemes, setExportingThemes] = useState(false);
+  const [installingSkin, setInstallingSkin] = useState(false);
 
   // Closed / Next Show Promo Card state
   const [promoEnabled, setPromoEnabled] = useState(Boolean(gig?.promo?.enabled));
@@ -163,6 +171,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       vdjDocsDir: vdjDocsDir.trim(),
       vdjNetworkUrl: vdjNetworkUrl.trim(),
       vdjAutoCallEnabled,
+      autoNowSingingBanner,
       vdjQueueTarget,
       autoApproveLibraryHits,
       smartFairRotation,
@@ -357,6 +366,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   phone, pre-cues Up Next, marks Done, and auto-detects no-shows.
                 </span>
               </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoNowSingingBanner}
+                  onChange={(e) => setAutoNowSingingBanner(e.target.checked)}
+                />
+                <span>
+                  <strong>Auto &ldquo;Now Singing&rdquo; Bottom Banner (15s Auto-Fade):</strong>{' '}
+                  Briefly shows a sleek small bottom banner (&ldquo;Now Singing: Brad — Crazy&rdquo;)
+                  on VirtualDJ&apos;s screen when a singer starts, then fades cleanly away so lyrics
+                  stay clear.
+                </span>
+              </label>
             </div>
           </div>
         ) : null}
@@ -463,7 +486,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div>
                   <div className="label-inline">
                     <MonitorPlay size={15} className="text-accent" />
-                    <strong>Curzaoke 1080p Stage Theme Pack (4 Wallpapers!)</strong>
+                    <strong>Curzaoke • Pro Skin + Zero-Blink Karaoke VideoSkin</strong>
+                  </div>
+                  <div className="muted-xs">
+                    1-click installs <strong>both</strong> our Midnight Navy &amp; Gold{' '}
+                    <em>Curzaoke • Pro</em> VirtualDJ 2026 skin (with built-in{' '}
+                    <strong>QR SCREEN</strong>, <strong>KARAOKE</strong>, <strong>SIDELIST</strong>,
+                    &amp; <strong>VIDEO</strong> buttons) <strong>AND</strong> our native zero-blink{' '}
+                    <em>Curzaoke Karaoke</em> VideoSkin (sleek bottom &ldquo;Now Singing&rdquo; bar,
+                    no Up Next spoilers)!
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={installingSkin}
+                  onClick={async () => {
+                    setInstallingSkin(true);
+                    try {
+                      await onInstallVdjProSkin();
+                    } finally {
+                      setInstallingSkin(false);
+                    }
+                  }}
+                >
+                  {installingSkin ? <Loader2 size={14} className="spin" /> : null}
+                  {installingSkin ? 'Installing…' : '✨ Install Skin & VideoSkin'}
+                </button>
+              </div>
+
+              <div className="control-card">
+                <div>
+                  <div className="label-inline">
+                    <MonitorPlay size={15} className="text-accent" />
+                    <strong>Curzaoke 1080p Stage Theme Pack (Auto-Updates with PIN!)</strong>
                   </div>
                   <div className="muted-xs">
                     Generates 4 bespoke Curzaoke Karaoke backgrounds (Midnight Gold, Sapphire Club,
@@ -790,7 +846,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="muted-xs" style={{ marginTop: 3 }}>
                     {appUpdate?.updateAvailable
                       ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
-                      : `Installed version: v${appUpdate?.currentVersion || '1.4.0'} • Auto-checks GitHub Releases on startup.`}
+                      : `Installed version: v${appUpdate?.currentVersion || '1.5.0'} • Auto-checks GitHub Releases on startup.`}
                   </div>
                 </div>
                 {appUpdate?.updateAvailable ? (
@@ -821,6 +877,44 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </button>
                 )}
               </div>
+                <div className="control-card">
+                  <div>
+                    <strong>Mobile Host Remote Link</strong>
+                    <div className="muted-xs" style={{ marginTop: 3 }}>
+                      Open <code>{settings.guestPublicUrl || 'https://curzaoke.github.io'}?host=1</code>{' '}
+                      on your phone or iPad to control Inbox, Decks, QR &amp; Last Call from anywhere
+                      in the pub!
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      const hostUrl = `${(settings.guestPublicUrl || 'https://curzaoke.github.io').replace(/\/+$/, '')}/?host=1`;
+                      await window.karaokeApi.copyText(hostUrl);
+                      onNotify('Copied Mobile Host Remote link to clipboard!');
+                    }}
+                  >
+                    Copy Host Link
+                  </button>
+                </div>
+
+                <div className="control-card">
+                  <div>
+                    <strong>3-Step Laptop Setup Wizard</strong>
+                    <div className="muted-xs" style={{ marginTop: 3 }}>
+                      Re-open the quick guided setup wizard anytime (great when setting up a new DJ
+                      laptop).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onOpenSetupWizard}
+                  >
+                    Run Setup Wizard
+                  </button>
+                </div>
             </div>
           </div>
         ) : null}

@@ -174,6 +174,7 @@ export interface KaraokeDesktopApi {
     overlayDir: string;
     guidePath: string;
   }>;
+  installVdjProSkin: () => Promise<{ installedPaths: string[]; primaryPath: string }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
@@ -283,6 +284,7 @@ const api: KaraokeDesktopApi = {
   getVdjDecksState: () => ipcRenderer.invoke('vdj:getDecksState'),
   startVdjSimulator: () => ipcRenderer.invoke('vdj:startSimulator'),
   installVdjFolderPack: () => ipcRenderer.invoke('vdj:installFolderPack'),
+  installVdjProSkin: () => ipcRenderer.invoke('vdj:installProSkin'),
   getYtDlpStatus: () => ipcRenderer.invoke('ytdlp:status'),
   installYtDlp: () => ipcRenderer.invoke('ytdlp:install'),
   onYtDlpProgress: (cb) => {

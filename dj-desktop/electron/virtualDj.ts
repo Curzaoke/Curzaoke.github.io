@@ -609,10 +609,13 @@ export async function exportVirtualDjQrOverlays(params: {
   return { cornerPath, screenPath, overlayDir };
 }
 
+let stageOverlaySwapSlot = 0;
+
 /**
  * Renders a sleek 1920x1080 fully-transparent Broadcast Stage Overlay PNG
  * featuring a compact bottom-of-screen Lower-Third message pill (never covering lyrics!)
- * and/or a compact top-right QR badge, then refreshes VirtualDJ's Video Logo live.
+ * and/or a compact top-right QR badge, alternating between A/B filenames so VirtualDJ
+ * updates the texture directly WITHOUT turning videoLogo off/on (eliminates video blink!).
  */
 export async function updateVirtualDjBroadcastOverlay(params: {
   networkUrl: string;
@@ -644,7 +647,13 @@ export async function updateVirtualDjBroadcastOverlay(params: {
     path.join(baseDir, 'Curzaoke Overlay'),
     'Curzaoke Overlay'
   );
-  const overlayPath = path.join(overlayDir, 'Curzaoke-Stage-Overlay.png');
+  // Alternate A/B filenames so VirtualDJ detects the new path and hot-swaps the PNG
+  // directly without ever needing a distracting videoLogo 0 -> 1 reset blink!
+  stageOverlaySwapSlot = stageOverlaySwapSlot === 0 ? 1 : 0;
+  const overlayPath = path.join(
+    overlayDir,
+    stageOverlaySwapSlot === 0 ? 'Curzaoke-Stage-Overlay-A.png' : 'Curzaoke-Stage-Overlay-B.png'
+  );
 
   const pal =
     OVERLAY_THEME_PALETTES[params.theme ?? 'midnight-gold'] ??
@@ -829,17 +838,14 @@ export async function updateVirtualDjBroadcastOverlay(params: {
   await renderHtmlToPng(html, 1920, 1080, overlayPath);
 
   const safePath = overlayPath.replace(/"/g, '').trim();
-  // Ensure Master Video is active, point videoLogoImage to the crisp 1920x1080 transparent PNG,
-  // and toggle videoLogo off->on so VirtualDJ reloads the new graphic immediately!
+  // Hot-swap image directly without turning videoLogo OFF first or re-triggering `video on`
+  // (prevents VirtualDJ's video screen reset blink!).
   await runVdjBestEffort(params.networkUrl, [
-    'video on',
-    'setting "videoLogo" 0',
     `setting "videoLogoImage" "${safePath}"`,
     'setting "videoLogoSize" 100',
     'setting "videoLogoPosition" 0',
+    'setting "videoLogo" 1',
   ]);
-  await new Promise((r) => setTimeout(r, 90));
-  await executeVirtualDjScript(params.networkUrl, 'setting "videoLogo" 1');
 
   return { ok: true, overlayPath, visible: true };
 }
@@ -978,6 +984,124 @@ export async function exportVirtualDjThemePack(params: {
   }
 
   return { themesDir, files: outFiles };
+}
+
+/**
+ * Installs the bundled "Curzaoke Pro.zip" VirtualDJ 2026 skin automatically into
+ * whichever VirtualDJ Skins folder exists on this PC (works on any brother's laptop!).
+ */
+export async function installCurzaokeVdjProSkin(
+  bundledZipPath: string,
+  vdjRootDir: string
+): Promise<{ installedPaths: string[]; primaryPath: string }> {
+  const localAppData =
+    process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+  const candidateRoots = Array.from(
+    new Set(
+      [
+        vdjRootDir.trim(),
+        path.join(app.getPath('documents'), 'VirtualDJ'),
+        path.join(localAppData, 'VirtualDJ'),
+      ].filter(Boolean)
+    )
+  );
+
+  const installedPaths: string[] = [];
+  for (const root of candidateRoots) {
+    // Only write into folders that already exist (or the user's explicit vdjRootDir)
+    if (root !== vdjRootDir.trim() && !fsSync.existsSync(root)) continue;
+    try {
+      const skinsDir = path.join(root, 'Skins');
+      await fs.mkdir(skinsDir, { recursive: true });
+      const dest = path.join(skinsDir, 'Curzaoke Pro.zip');
+      await fs.copyFile(bundledZipPath, dest);
+      installedPaths.push(dest);
+    } catch {
+      // Skip OneDrive-locked location and try next candidate cleanly
+    }
+  }
+
+  if (installedPaths.length === 0) {
+    const fallbackDir = await ensureWritableDir(
+      path.join(localAppData, 'VirtualDJ', 'Skins'),
+      'Skins'
+    );
+    const dest = path.join(fallbackDir, 'Curzaoke Pro.zip');
+    await fs.copyFile(bundledZipPath, dest);
+    installedPaths.push(dest);
+  }
+
+  return { installedPaths, primaryPath: installedPaths[0] };
+}
+
+/**
+ * Installs the native "Curzaoke Karaoke" VirtualDJ VideoSkin (zero-blink bottom
+ * Now Singing pill + live $curzaoke_banner + Curzaoke idle stage bar) into
+ * VirtualDJ\VideoSkins\Curzaoke Karaoke\ on ANY Windows PC!
+ */
+export async function installCurzaokeVdjVideoSkin(
+  bundledDir: string,
+  vdjRootDir: string
+): Promise<{ installedDirs: string[]; primaryDir: string }> {
+  const localAppData =
+    process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+  const candidateRoots = Array.from(
+    new Set(
+      [
+        vdjRootDir.trim(),
+        path.join(app.getPath('documents'), 'VirtualDJ'),
+        path.join(localAppData, 'VirtualDJ'),
+      ].filter(Boolean)
+    )
+  );
+
+  const filesToCopy = ['curzaoke-karaoke.xml', 'preview.jpg', 'curzaoke-pick.png'];
+  const installedDirs: string[] = [];
+
+  for (const root of candidateRoots) {
+    if (root !== vdjRootDir.trim() && !fsSync.existsSync(root)) continue;
+    try {
+      const targetDir = path.join(root, 'VideoSkins', 'Curzaoke Karaoke');
+      await fs.mkdir(targetDir, { recursive: true });
+      for (const f of filesToCopy) {
+        const src = path.join(bundledDir, f);
+        if (fsSync.existsSync(src)) {
+          await fs.copyFile(src, path.join(targetDir, f));
+        }
+      }
+      installedDirs.push(targetDir);
+    } catch {
+      // Skip OneDrive-locked location cleanly
+    }
+  }
+
+  if (installedDirs.length === 0) {
+    const fallbackDir = await ensureWritableDir(
+      path.join(localAppData, 'VirtualDJ', 'VideoSkins', 'Curzaoke Karaoke'),
+      path.join('VideoSkins', 'Curzaoke Karaoke')
+    );
+    for (const f of filesToCopy) {
+      const src = path.join(bundledDir, f);
+      if (fsSync.existsSync(src)) {
+        await fs.copyFile(src, path.join(fallbackDir, f));
+      }
+    }
+    installedDirs.push(fallbackDir);
+  }
+
+  return { installedDirs, primaryDir: installedDirs[0] };
+}
+
+/**
+ * Sets VirtualDJ's global $curzaoke_banner variable so the Curzaoke Karaoke VideoSkin
+ * displays or clears the sleek bottom-of-screen banner at 60fps with ZERO video blink!
+ */
+export async function setVirtualDjLiveBannerVar(
+  networkUrl: string,
+  message: string
+): Promise<{ ok: boolean; responseText: string }> {
+  const clean = message.replace(/["'\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110);
+  return executeVirtualDjScript(networkUrl, `set "$curzaoke_banner" "${clean}"`);
 }
 
 /**

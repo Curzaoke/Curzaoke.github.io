@@ -60,9 +60,12 @@ import {
   flashVirtualDjTextBanner,
   getDefaultVirtualDjDir,
   getVirtualDjDecksState,
+  installCurzaokeVdjProSkin,
+  installCurzaokeVdjVideoSkin,
   installVirtualDjFolderPack,
   loadTrackToVirtualDjDeck,
   sendTrackToVirtualDjKaraoke,
+  setVirtualDjLiveBannerVar,
   setVirtualDjQrLogo,
   syncVirtualDjKaraokePlaylist,
   testVirtualDjConnection,
@@ -1500,6 +1503,8 @@ function registerIpcHandlers(): void {
           // optional
         }
       }
+      // Also push live text into $curzaoke_banner for ZERO-BLINK 60fps display in the Curzaoke Karaoke VideoSkin!
+      setVirtualDjLiveBannerVar(settings.vdjNetworkUrl, payload.bannerText || '').catch(() => {});
       return updateVirtualDjBroadcastOverlay({
         networkUrl: settings.vdjNetworkUrl,
         vdjRootDir: settings.vdjDocsDir,
@@ -1541,6 +1546,28 @@ function registerIpcHandlers(): void {
       refreshFolderWatcher();
     }
     return res;
+  });
+
+  // 1-Click Install BOTH "Curzaoke • Pro" Interface Skin + "Curzaoke Karaoke" Zero-Blink VideoSkin!
+  ipcMain.handle('vdj:installProSkin', async () => {
+    const settings = loadSettings();
+    const distZip = path.join(__dirname, '..', 'dist', 'vdj-skins', 'Curzaoke Pro.zip');
+    const pubZip = path.join(__dirname, '..', 'public', 'vdj-skins', 'Curzaoke Pro.zip');
+    const bundledZip = app.isPackaged ? distZip : pubZip;
+
+    const distVideoDir = path.join(__dirname, '..', 'dist', 'vdj-videoskin', 'Curzaoke Karaoke');
+    const pubVideoDir = path.join(__dirname, '..', 'public', 'vdj-videoskin', 'Curzaoke Karaoke');
+    const bundledVideoDir = app.isPackaged ? distVideoDir : pubVideoDir;
+
+    const [skinRes, videoRes] = await Promise.all([
+      installCurzaokeVdjProSkin(bundledZip, settings.vdjDocsDir),
+      installCurzaokeVdjVideoSkin(bundledVideoDir, settings.vdjDocsDir),
+    ]);
+    return {
+      installedPaths: [...skinRes.installedPaths, ...videoRes.installedDirs],
+      primaryPath: skinRes.primaryPath,
+      videoSkinDir: videoRes.primaryDir,
+    };
   });
 
   // Automatic yt-dlp.exe detector & 1-click installer

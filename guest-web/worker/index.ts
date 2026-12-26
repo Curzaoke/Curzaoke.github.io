@@ -1232,7 +1232,7 @@ export default {
           .bind(now, gigId)
           .run();
 
-        const [gigRow, reqRows, searchRows, snippetRows, blockedRows] = await Promise.all([
+        const [gigRow, reqRows, searchRows, snippetRows, blockedRows, hostCmdRaw] = await Promise.all([
           ensureGigRow(env.DB, gigId),
           env.DB.prepare(
             `SELECT * FROM requests WHERE gig_id = ? ORDER BY created_at ASC LIMIT 300`
@@ -1255,7 +1255,28 @@ export default {
             .bind(gigId)
             .all<BlockedGuestRow>()
             .catch(() => ({ results: [] as BlockedGuestRow[] })),
+          env.CATALOG_KV.get(`djcmd:${gigId}`).catch(() => null),
         ]);
+
+        let pendingHostCommands: Array<{
+          id: string;
+          action: string;
+          requestId?: string;
+          text?: string;
+          createdAt: number;
+        }> = [];
+        if (hostCmdRaw) {
+          try {
+            const parsed = JSON.parse(hostCmdRaw);
+            if (Array.isArray(parsed)) pendingHostCommands = parsed;
+          } catch {
+            // ignore
+          }
+          // Only clear commands when called by the desktop booth (Mobile Host passes ?peek=1 so it never steals commands!)
+          if (url.searchParams.get('peek') !== '1' && pendingHostCommands.length > 0) {
+            await env.CATALOG_KV.delete(`djcmd:${gigId}`).catch(() => {});
+          }
+        }
 
         return jsonResponse({
           gig: toPublicGig(gigRow),
@@ -1271,7 +1292,44 @@ export default {
             videoId: sn.video_id,
             createdAt: sn.created_at,
           })),
+          pendingHostCommands,
         });
+      }
+
+      // 4a. Mobile Host Remote Command Relay (Phone -> Cloudflare KV -> Laptop Desktop -> VirtualDJ!)
+      if (path === '/api/dj/command' && request.method === 'POST') {
+        if (!(await isDjAuthorized(request, env))) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+        const body = await readJsonBody<{
+          action?: string;
+          requestId?: string;
+          text?: string;
+        }>(request);
+        const action = String(body.action || '').trim().slice(0, 40);
+        if (!action) {
+          return jsonResponse({ error: 'action is required' }, 400);
+        }
+        const cmd = {
+          id: crypto.randomUUID(),
+          action,
+          requestId: body.requestId ? String(body.requestId).slice(0, 80) : undefined,
+          text: typeof body.text === 'string' ? body.text.slice(0, 120) : undefined,
+          createdAt: Date.now(),
+        };
+        let queue: Array<typeof cmd> = [];
+        const existingRaw = await env.CATALOG_KV.get(`djcmd:${gigId}`).catch(() => null);
+        if (existingRaw) {
+          try {
+            const parsed = JSON.parse(existingRaw);
+            if (Array.isArray(parsed)) queue = parsed.slice(-15);
+          } catch {
+            // ignore
+          }
+        }
+        queue.push(cmd);
+        await env.CATALOG_KV.put(`djcmd:${gigId}`, JSON.stringify(queue), { expirationTtl: 90 });
+        return jsonResponse({ ok: true, command: cmd });
       }
 
       // 4b. TubeChop-Style Ad-Free Karaoke Video Snippet API (1-hour KV cache + HTTP 206 Range streaming)

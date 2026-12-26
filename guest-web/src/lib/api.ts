@@ -12,6 +12,10 @@ const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.tri
   ''
 );
 
+export function getApiBaseUrl(): string {
+  return API_BASE;
+}
+
 export function getGigIdFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   const fromQuery = params.get('gig')?.trim();

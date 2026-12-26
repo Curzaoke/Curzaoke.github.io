@@ -64,6 +64,7 @@ import { CurzaokeMark } from './components/CurzaokeMark';
 import { RequestModal } from './components/RequestModal';
 import { MissingRequest } from './components/MissingRequest';
 import { MyRequests } from './components/MyRequests';
+import { MobileHostConsole } from './components/MobileHostConsole';
 
 type Tab = 'library' | 'new' | 'mine';
 
@@ -941,6 +942,25 @@ return () => window.clearInterval(timer);
   const activePendingOrApproved = myRequests.filter(
     (r) => r.status === 'pending' || r.status === 'approved' || r.status === 'playing'
   ).length;
+
+  const [hostMode, setHostMode] = useState(() => {
+    const p = new URLSearchParams(window.location.search);
+    return p.get('host') === '1' || p.get('host') === 'true';
+  });
+
+  if (hostMode) {
+    return (
+      <MobileHostConsole
+        gigId={gigId}
+        onExitHostMode={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('host');
+          window.history.replaceState({}, '', url.toString());
+          setHostMode(false);
+        }}
+      />
+    );
+  }
 
   // VIP Venue PIN Gate Screen
   if (pinRequired && !pinVerified) {

@@ -33,6 +33,7 @@ import {
 } from '@karaoke-desk/shared';
 import type {
   AppUpdateInfo,
+  DjHostCommand,
   DjSettings,
   ResolvedRequest,
   VdjBannerFont,
@@ -47,6 +48,7 @@ import { LibraryPage } from './pages/LibraryPage';
 import { QrPage } from './pages/QrPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourcingDrawer } from './components/SourcingDrawer';
+import { SetupWizardModal } from './components/SetupWizardModal';
 
 type NavTab = 'inbox' | 'queue' | 'search' | 'library' | 'qr' | 'settings';
 
@@ -94,6 +96,11 @@ export const App: React.FC = () => {
   const [vdjOverlayTheme, setVdjOverlayTheme] = useState<VdjOverlayTheme>('midnight-gold');
   const [vdjBannerFont, setVdjBannerFont] = useState<VdjBannerFont>('modern-bold');
   const [isMaximized, setIsMaximized] = useState(false);
+  const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const vdjQrVisibleRef = useRef(false);
+  const autoBannerTimerRef = useRef<number | null>(null);
+  const handledHostCmdIdsRef = useRef<Set<string>>(new Set());
+  const hostCmdExecRef = useRef<(cmds: DjHostCommand[]) => void>(() => {});
   const deckTrackersRef = useRef<{
     1: {
       filePath: string;
@@ -167,6 +174,12 @@ export const App: React.FC = () => {
       setScannedAt(loadedIndex.scannedAt);
       setVdjDockActive(dockState.vdjDockActive);
       setIsMaximized(maxState.maximized);
+      if (
+        !loadedSettings.setupWizardDone &&
+        (!loadedSettings.hasDjAdminKey || loadedSettings.libraryFolders.length === 0)
+      ) {
+        setShowSetupWizard(true);
+      }
 
       // Background non-blocking checks after UI is already visible
       window.karaokeApi
@@ -341,6 +354,19 @@ export const App: React.FC = () => {
             .finally(() => {
               activeSnippetIds.current.delete(snip.videoId);
             });
+        }
+
+        // Execute any queued Mobile Host Remote commands (Phone -> Cloudflare -> Laptop -> VirtualDJ!)
+        if (data.pendingHostCommands && data.pendingHostCommands.length > 0) {
+          const freshCmds = data.pendingHostCommands.filter(
+            (c) => !handledHostCmdIdsRef.current.has(c.id)
+          );
+          if (freshCmds.length > 0) {
+            for (const c of freshCmds) handledHostCmdIdsRef.current.add(c.id);
+            window.setTimeout(() => {
+              hostCmdExecRef.current(freshCmds);
+            }, 80);
+          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -993,6 +1019,14 @@ export const App: React.FC = () => {
     const res = await window.karaokeApi.updateCloudGig(updates);
     setGig(res.gig);
     setCurrentPin(res.pin);
+    // Auto-PIN Theme Pack Refresh: whenever PIN changes, silently regenerate all 4 VirtualDJ 1080p Stage Wallpapers!
+    if (updates.pin !== undefined || updates.pinRequired !== undefined) {
+      handleExportThemePack({
+        silent: true,
+        pinOverride: res.pin,
+        pinRequiredOverride: Boolean(res.gig.pinRequired),
+      }).catch(() => {});
+    }
     if (updates.lastCallMinutes && updates.lastCallMinutes > 0) {
       const sent = res.pushResult?.sent ?? 0;
       notify(
@@ -1026,6 +1060,28 @@ export const App: React.FC = () => {
       status: 'playing',
       djNote: `STAGE_CALL::${Date.now()}::🎤 It's your turn! Head up to the mic!`,
     });
+    // Auto "Now Singing" bottom banner (15s auto-fade, zero-blink via alternating files & VideoSkin $curzaoke_banner!)
+    if (settings?.autoNowSingingBanner !== false && vdjLiveConnected) {
+      const singerLabel = req.duetPartnerName
+        ? `${req.singerName} & ${req.duetPartnerName}`
+        : req.singerName;
+      const bannerMsg = `🎤 Now Singing: ${singerLabel} — ${req.songTitle}`;
+      if (autoBannerTimerRef.current) {
+        window.clearTimeout(autoBannerTimerRef.current);
+        autoBannerTimerRef.current = null;
+      }
+      pushBroadcastStageOverlay({
+        showQr: vdjQrVisibleRef.current,
+        bannerText: bannerMsg,
+      }).catch(() => {});
+      autoBannerTimerRef.current = window.setTimeout(() => {
+        autoBannerTimerRef.current = null;
+        pushBroadcastStageOverlay({
+          showQr: vdjQrVisibleRef.current,
+          bannerText: '',
+        }).catch(() => {});
+      }, 15_000);
+    }
     if (pushRes && pushRes.sent > 0) {
       notify(`🎤 Lock-screen Stage Call delivered to ${req.singerName}'s phone!`);
     } else {
@@ -1167,15 +1223,21 @@ export const App: React.FC = () => {
     notify(`🔄 Swapped ${req.singerName} to "${replacement.title}"!`);
   };
 
-  const handleExportThemePack = async () => {
+  const handleExportThemePack = async (opts?: {
+    silent?: boolean;
+    pinOverride?: string;
+    pinRequiredOverride?: boolean;
+  }) => {
     if (!settings) return;
     try {
+      const activePin = opts?.pinOverride ?? currentPin;
+      const activePinRequired = opts?.pinRequiredOverride ?? Boolean(gig?.pinRequired);
       const baseGuestUrl = (settings.guestPublicUrl || settings.cloudAppUrl)
         .trim()
         .replace(/\/+$/, '');
       const params = new URLSearchParams();
       if (settings.gigId && settings.gigId !== 'main') params.set('gig', settings.gigId);
-      if (settings.includePinInQr && gig?.pinRequired && currentPin) params.set('pin', currentPin);
+      if (settings.includePinInQr && activePinRequired && activePin) params.set('pin', activePin);
       const qs = params.toString();
       const targetUrl = qs ? `${baseGuestUrl}?${qs}` : baseGuestUrl;
       const qrDataUrl = await QRCode.toDataURL(targetUrl || 'https://curzaoke.github.io', {
@@ -1188,17 +1250,35 @@ export const App: React.FC = () => {
         venueName: gig?.venueName || settings.venueName,
         guestUrlDisplay: baseGuestUrl || 'curzaoke.github.io',
         qrDataUrl,
-        pin: currentPin,
-        pinRequired: Boolean(gig?.pinRequired),
+        pin: activePin,
+        pinRequired: activePinRequired,
       });
-      notify(
-        `🎨 Installed 4 Curzaoke 1080p Stage Themes into ${res.themesDir}! Point VirtualDJ Karaoke Background to this folder.`
-      );
-      if (res.files[0]) {
-        await window.karaokeApi.revealFile(res.files[0]);
+      if (!opts?.silent) {
+        notify(
+          `🎨 Installed 4 Curzaoke 1080p Stage Themes into ${res.themesDir}! Point VirtualDJ Karaoke Background to this folder.`
+        );
+        if (res.files[0]) {
+          await window.karaokeApi.revealFile(res.files[0]);
+        }
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not export VirtualDJ Theme Pack.');
+      if (!opts?.silent) {
+        notify(err instanceof Error ? err.message : 'Could not export VirtualDJ Theme Pack.');
+      }
+    }
+  };
+
+  const handleInstallVdjProSkin = async () => {
+    try {
+      const res = await window.karaokeApi.installVdjProSkin();
+      notify(
+        `✨ Installed Curzaoke • Pro Skin + Curzaoke Karaoke VideoSkin! Restart VirtualDJ → pick "Curzaoke • Pro" in Interface & "Curzaoke Karaoke" in Video.`
+      );
+      if (res.primaryPath) {
+        await window.karaokeApi.revealFile(res.primaryPath);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not install Curzaoke VirtualDJ Skin.');
     }
   };
 
@@ -1299,6 +1379,7 @@ export const App: React.FC = () => {
       pinRequired: Boolean(gig?.pinRequired),
     });
     setVdjQrVisible(opts.showQr);
+    vdjQrVisibleRef.current = opts.showQr;
     setVdjBannerText(opts.bannerText);
     setVdjOverlayTheme(theme);
     setVdjBannerFont(fontStyle);
@@ -1800,6 +1881,34 @@ export const App: React.FC = () => {
     notify(`Queued "${track.title}" for ${singerName}!`);
   };
 
+  // Keep Mobile Host Remote command executor fresh every render (no stale closures!)
+  hostCmdExecRef.current = (cmds: DjHostCommand[]) => {
+    for (const cmd of cmds) {
+      if (cmd.action === 'send_to_vdj' && cmd.requestId) {
+        const target = resolvedRequests.find((r) => r.id === cmd.requestId);
+        if (target?.localFilePath) {
+          handleSendToVdj(target).catch(() => {});
+        }
+      } else if (cmd.action === 'load_free_deck') {
+        handleLoadNextFreeDeck().catch(() => {});
+      } else if (cmd.action === 'load_deck_1' && cmd.requestId) {
+        const target = resolvedRequests.find((r) => r.id === cmd.requestId);
+        if (target) handleLoadToVdjDeck(target, 1).catch(() => {});
+      } else if (cmd.action === 'load_deck_2' && cmd.requestId) {
+        const target = resolvedRequests.find((r) => r.id === cmd.requestId);
+        if (target) handleLoadToVdjDeck(target, 2).catch(() => {});
+      } else if (cmd.action === 'toggle_qr') {
+        handleQuickToggleVdjQr().catch(() => {});
+      } else if (cmd.action === 'toggle_video') {
+        handleToggleVdjVideo().catch(() => {});
+      } else if (cmd.action === 'flash_banner') {
+        handleSendVdjBanner(cmd.text || '').catch(() => {});
+      } else if (cmd.action === 'clear_banner') {
+        handleSendVdjBanner('').catch(() => {});
+      }
+    }
+  };
+
   if (!settings) {
     return <div className="boot-screen">Loading Curzaoke Collection…</div>;
   }
@@ -1811,7 +1920,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.4.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.5.0</span>
           </span>
           {!vdjDockActive ? (
             <>
@@ -2277,6 +2386,8 @@ export const App: React.FC = () => {
               onInstallYtDlp={handleInstallYtDlp}
               onLaunchSimulator={handleLaunchVdjSimulator}
               onExportThemePack={handleExportThemePack}
+              onInstallVdjProSkin={handleInstallVdjProSkin}
+              onOpenSetupWizard={() => setShowSetupWizard(true)}
               onSaveSettings={handleSaveSettings}
               onSavePromo={(promo) => handleUpdateGigControls({ promo })}
               onSaveDjAdminKey={handleSaveDjAdminKey}
@@ -2294,6 +2405,39 @@ export const App: React.FC = () => {
         onAttachLocalFile={handleAttachLocalFile}
         onApprove={handleApprove}
       />
+
+      {showSetupWizard ? (
+        <SetupWizardModal
+          settings={settings}
+          cloudConnected={cloudConnected}
+          trackCount={tracks.length}
+          onAddFolderAndScan={async () => {
+            const folder = await window.karaokeApi.pickFolder();
+            if (!folder) return;
+            const nextFolders = Array.from(new Set([...settings.libraryFolders, folder]));
+            await handleSaveSettings({ libraryFolders: nextFolders });
+            const res = await window.karaokeApi.scanLibrary(nextFolders);
+            setTracks(res.tracks);
+            setScannedAt(res.scannedAt);
+            notify(`Scanned ${res.tracks.length.toLocaleString()} karaoke tracks!`);
+          }}
+          onSavePasskey={async (key) => {
+            await handleSaveDjAdminKey(key);
+            notify('DJ Passkey saved securely — connecting to Curzaoke cloud…');
+          }}
+          onTestVdj={async (url) => {
+            await handleSaveSettings({ vdjNetworkUrl: url });
+            const res = await window.karaokeApi.testVdjConnection(url);
+            return `Connected to VirtualDJ (${res.version})!`;
+          }}
+          onInstallVdjSkin={handleInstallVdjProSkin}
+          onComplete={async () => {
+            await handleSaveSettings({ setupWizardDone: true });
+            setShowSetupWizard(false);
+            notify('🎉 All set! Your Curzaoke booth is ready to rock.');
+          }}
+        />
+      ) : null}
 
       {toast ? (
         <div className="toast">

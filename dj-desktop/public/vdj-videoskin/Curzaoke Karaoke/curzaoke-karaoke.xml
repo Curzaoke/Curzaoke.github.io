@@ -1,0 +1,129 @@
+<skin name="Curzaoke Karaoke" version="8" width="1920" height="1080" breaklineV="960" comment="Curzaoke Midnight Gold &amp; Sapphire • Zero-Blink Karaoke Stage Overlay" author="Curzaoke" preview="preview.jpg" image="curzaoke-pick.png" karaoke="true">
+	<copyright>Curzaoke Collection</copyright>
+	<font name="Arial" />
+
+	<!-- 1. WHILE A KARAOKE SONG IS PLAYING: Sleek, Small Bottom-of-Screen "Now Singing" Pill (Never Blocks Lyrics!) -->
+	<panel visibility="not is_karaoke_idle ? var_equal '$curzaoke_banner' '' : false">
+		<group x="380" y="1008">
+			<!-- Outer Gold Glow Border -->
+			<square color="#d4af37" visibility="88%">
+				<pos x="+0" y="+0"/>
+				<size width="1160" height="54"/>
+			</square>
+			<!-- Midnight Navy Glass Core -->
+			<square color="#060b1d" visibility="94%">
+				<pos x="+2" y="+2"/>
+				<size width="1156" height="50"/>
+			</square>
+			<!-- Gold CURZAOKE Tag -->
+			<square color="#d4af37" visibility="100%">
+				<pos x="+12" y="+10"/>
+				<size width="168" height="34"/>
+			</square>
+			<textzone>
+				<pos x="+12" y="+11"/>
+				<size width="168" height="32"/>
+				<text size="20" weight="bold" color="#050814" align="center" text="NOW SINGING" />
+			</textzone>
+			<!-- Singer Name + Song Title (Live from Active Deck — Zero Flicker!) -->
+			<textzone group="horizontal">
+				<pos x="+198" y="+9"/>
+				<size width="944" height="36"/>
+				<text size="28" weight="bold" color="#f5dc86" action="get_loaded_song 'singer'" />
+				<text size="28" weight="bold" color="#60a5fa" text="  •  " visibility="get_loaded_song 'singer' ? true : false" />
+				<text size="26" weight="bold" color="#ffffff" action="get_loaded_song 'title'" />
+			</textzone>
+		</group>
+	</panel>
+
+	<!-- 2. ZERO-BLINK LIVE DJ BANNER (Driven Instantly by Curzaoke Desktop/Phone via $curzaoke_banner!) -->
+	<panel visibility="var_not_equal '$curzaoke_banner' ''">
+		<group x="260" y="1002">
+			<square color="#38bdf8" visibility="92%">
+				<pos x="+0" y="+0"/>
+				<size width="1400" height="60"/>
+			</square>
+			<square color="#070d24" visibility="96%">
+				<pos x="+2" y="+2"/>
+				<size width="1396" height="56"/>
+			</square>
+			<square color="#d4af37" visibility="100%">
+				<pos x="+14" y="+11"/>
+				<size width="162" height="38"/>
+			</square>
+			<textzone>
+				<pos x="+14" y="+13"/>
+				<size width="162" height="34"/>
+				<text size="22" weight="bold" color="#050814" align="center" text="CURZAOKE" />
+			</textzone>
+			<textzone>
+				<pos x="+196" y="+11"/>
+				<size width="1184" height="38"/>
+				<text size="30" weight="bold" color="#ffffff" align="left" action="get_var '$curzaoke_banner'" />
+			</textzone>
+		</group>
+	</panel>
+
+	<!-- 3. BETWEEN SINGERS (KARAOKE IDLE): Curzaoke Branded Stage Card + Gold Equalizer (NO Queue List so Hosts Can Reorder Freely!) -->
+	<panel visibility="is_karaoke_idle">
+		<!-- Top-Left Curzaoke Brand Badge -->
+		<group x="54" y="42">
+			<square color="#d4af37" visibility="85%">
+				<pos x="+0" y="+0"/>
+				<size width="460" height="92"/>
+			</square>
+			<square color="#070d24" visibility="92%">
+				<pos x="+2" y="+2"/>
+				<size width="456" height="88"/>
+			</square>
+			<textzone>
+				<pos x="+22" y="+10"/>
+				<size width="416" height="44"/>
+				<text size="36" weight="bold" color="#f5dc86" align="left" text="CURZAOKE LIVE" />
+			</textzone>
+			<textzone>
+				<pos x="+22" y="+52"/>
+				<size width="416" height="28"/>
+				<text size="20" color="#93c5fd" align="left" text="everybody's a star  •  Scan the QR to sing!" />
+			</textzone>
+		</group>
+
+		<!-- Bottom Background Music Bar (When Filler Music is Playing) -->
+		<group x="80" y="902" visibility="automix_skip 'pos'">
+			<square color="#d4af37" visibility="70%">
+				<pos x="+0" y="+0"/>
+				<size width="1760" height="106"/>
+			</square>
+			<square color="#060b1d" visibility="88%">
+				<pos x="+2" y="+2"/>
+				<size width="1756" height="102"/>
+			</square>
+			<equalizer type="bar" nb="18" color="#ecc968" deck="master" width="0.45" slow="true" bass="middle" mirror="true" canstretch="true">
+				<pos x="+18" y="+12"/>
+				<size width="130" height="82" />
+			</equalizer>
+			<cover source="karaokebackground">
+				<pos x="+166" y="+10"/>
+				<size width="86" height="86" />
+			</cover>
+			<textzone>
+				<pos x="+272" y="+14"/>
+				<size width="1460" height="42" />
+				<text size="34" color="#f5dc86" weight="bold" action="get_karaoke_background_song 'artist' &amp; param_uppercase"/>
+			</textzone>
+			<textzone group="horizontal">
+				<pos x="+272" y="+56"/>
+				<size width="1460" height="38" />
+				<text size="28" color="#e2e8f0" weight="bold" action="get_karaoke_background_song 'title' &amp; param_uppercase"/>
+				<text size="28" color="#93c5fd" text="  " />
+				<text size="26" color="#93c5fd" action="get_karaoke_background_song 'remix' &amp; param_uppercase"/>
+			</textzone>
+		</group>
+	</panel>
+
+	<!-- Subtle Top-Right Curzaoke Watermark (Hidden automatically if QR VideoLogo is Active!) -->
+	<logo visibility="not has_logo 'videoskin'">
+		<pos x="1920-32-172" y="32"/>
+		<size width="172" height="43" />
+	</logo>
+</skin>
