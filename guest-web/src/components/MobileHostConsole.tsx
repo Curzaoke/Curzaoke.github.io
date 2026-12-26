@@ -126,6 +126,24 @@ export const MobileHostConsole: React.FC<MobileHostConsoleProps> = ({
   };
 
   useEffect(() => {
+    // Sync passkey to native Android Host background service so bubble badge & request notifications work even when minimized!
+    try {
+      const bridge = (
+        window as unknown as {
+          CurzaokeAndroidHost?: {
+            saveConfig?: (apiBase: string, gigId: string, passkey: string) => void;
+            clearConfig?: () => void;
+          };
+        }
+      ).CurzaokeAndroidHost;
+      if (passkey) {
+        bridge?.saveConfig?.(apiBase, gigId, passkey);
+      } else {
+        bridge?.clearConfig?.();
+      }
+    } catch {
+      // ignore
+    }
     if (!passkey) return;
     let cancelled = false;
 

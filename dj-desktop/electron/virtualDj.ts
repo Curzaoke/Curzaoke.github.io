@@ -1055,7 +1055,9 @@ export async function installCurzaokeVdjVideoSkin(
     )
   );
 
-  const filesToCopy = ['curzaoke-karaoke.xml', 'preview.jpg', 'curzaoke-pick.png'];
+  // Copy EVERY bundled VideoSkin file dynamically (XML, 1080p curzaoke-stage-bg.png, preview.jpg, etc.)
+  const bundledEntries = await fs.readdir(bundledDir, { withFileTypes: true });
+  const filesToCopy = bundledEntries.filter((e) => e.isFile()).map((e) => e.name);
   const installedDirs: string[] = [];
 
   for (const root of candidateRoots) {

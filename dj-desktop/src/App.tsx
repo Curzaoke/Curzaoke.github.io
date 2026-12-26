@@ -1887,7 +1887,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.6.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.6.1</span>
           </span>
           {!vdjDockActive ? (
             <>

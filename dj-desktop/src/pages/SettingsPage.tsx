@@ -846,7 +846,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="muted-xs" style={{ marginTop: 3 }}>
                     {appUpdate?.updateAvailable
                       ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
-                      : `Installed version: v${appUpdate?.currentVersion || '1.6.0'} • Auto-checks GitHub Releases on startup.`}
+                      : `Installed version: v${appUpdate?.currentVersion || '1.6.1'} • Auto-checks GitHub Releases on startup.`}
                   </div>
                 </div>
                 {appUpdate?.updateAvailable ? (

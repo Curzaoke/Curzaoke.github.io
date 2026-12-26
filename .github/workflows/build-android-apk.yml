@@ -47,12 +47,15 @@ jobs:
       - name: Publish Curzaoke Host APK to Latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-host-v1.6.0
-          name: Curzaoke Host Android v1.6.0 (Floating Bubble APK)
+          tag_name: android-host-v1.6.1
+          name: Curzaoke Host Android v1.6.1 (Messenger Toggle Bubble + Request Alerts)
           body: |
-            Native Android companion app for the **Curzaoke Host Remote** with a Messenger-style floating **Curzaoke Pick** bubble over other apps!
+            Native Android companion app for the **Curzaoke Host Remote**!
+
+            - **Messenger-Style Open & Close Bubble:** Tap the floating **Curzaoke Pick** to open Host Remote — tap it again to tuck it right back away!
+            - **Live Song Request Notifications + Bubble Pop-Up:** Instant ding, vibration, badge counter, and floating preview pill whenever a guest sends a song request or taps "On My Way!".
 
             1. Download **Curzaoke-Host-Android.apk** on your Android phone.
-            2. Tap to install (allow "Install unknown apps" once if prompted).
-            3. Enter your DJ Passkey and tap the phone icon at the top-right to enable the floating **Curzaoke Pick** bubble!
+            2. Tap to install (updates cleanly over v1.6.0!).
+            3. Allow Notifications + "Display over other apps" once if prompted.
           files: dist-apk/Curzaoke-Host-Android.apk
