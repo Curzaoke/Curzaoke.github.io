@@ -11,14 +11,28 @@ android {
         applicationId = "com.curzaoke.host"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.6.1"
+        versionCode = 3
+        versionName = "1.7.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("CURZAOKE_KEYSTORE_FILE")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storeType = "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "curzaoke"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            val relCfg = signingConfigs.getByName("release")
+            signingConfig = if (relCfg.storeFile != null) relCfg else signingConfigs.getByName("debug")
         }
     }
 

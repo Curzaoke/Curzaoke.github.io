@@ -31,15 +31,26 @@ export interface RunHookResult {
   resolvedOutputDir?: string;
 }
 
-function getYtDlpCookieArgs(): string[] {
+function getYtDlpCookieAndClientArgs(): string[] {
   const s = loadSettings();
   if (s.ytCookiesFile && s.ytCookiesFile.trim()) {
-    return ['--cookies', s.ytCookiesFile.trim()];
+    return [
+      '--cookies',
+      s.ytCookiesFile.trim(),
+      '--extractor-args',
+      'youtube:player_client=web_safari,mweb,tv',
+    ];
   }
   if (s.ytCookiesBrowser) {
-    return ['--cookies-from-browser', s.ytCookiesBrowser];
+    return [
+      '--cookies-from-browser',
+      s.ytCookiesBrowser,
+      '--extractor-args',
+      'youtube:player_client=web_safari,mweb,tv',
+    ];
   }
-  return [];
+  // No cookies: use android_vr + ios clients which bypass YouTube's bot/PO-token check!
+  return ['--extractor-args', 'youtube:player_client=android_vr,ios,web_safari,mweb'];
 }
 
 async function resolveWritableOutputDir(preferred: string): Promise<{ dir: string; fellBack: boolean }> {
@@ -201,7 +212,7 @@ export async function getDirectKaraokeStreamUrl(
         '--no-playlist',
         '--js-runtimes',
         `node:${nodeShim}`,
-        ...getYtDlpCookieArgs(),
+        ...getYtDlpCookieAndClientArgs(),
         '-f',
         '140/139/18/ba[ext=m4a]/ba/b',
         '--print',
@@ -310,7 +321,7 @@ export async function prepareKaraokeSnippetForGuest(videoId: string): Promise<{
           '--no-playlist',
           '--js-runtimes',
           `node:${nodeShim}`,
-          ...getYtDlpCookieArgs(),
+          ...getYtDlpCookieAndClientArgs(),
           '-f',
           '18/b[ext=mp4]/b',
           '--max-filesize',

@@ -29,6 +29,8 @@ export interface KaraokeDesktopApi {
   pickFolder: () => Promise<string | null>;
   pickTrackFile: () => Promise<string | null>;
   pickCookiesFile: () => Promise<string | null>;
+  signInYouTube: () => Promise<{ signedIn: boolean; cookiesPath: string; cookieCount: number }>;
+  signOutYouTube: () => Promise<{ ok: boolean }>;
   scanLibrary: (folders?: string[]) => Promise<ScanResult & { scannedAt: string }>;
   exportCatalog: () => Promise<{ canceled: boolean; filePath?: string; totalTracks?: number }>;
   publishCloud: () => Promise<{
@@ -174,7 +176,14 @@ export interface KaraokeDesktopApi {
     overlayDir: string;
     guidePath: string;
   }>;
-  installVdjProSkin: () => Promise<{ installedPaths: string[]; primaryPath: string }>;
+  installVdjProSkin: () => Promise<{
+    installedPaths: string[];
+    primaryPath: string;
+    videoSkinDir?: string;
+    stageVideoPath?: string | null;
+    appliedLive?: boolean;
+  }>;
+  setVdjComingTimer: (message: string) => Promise<{ ok: boolean }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   installYtDlp: () => Promise<YtDlpStatus>;
   onYtDlpProgress: (
@@ -238,6 +247,8 @@ const api: KaraokeDesktopApi = {
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   pickTrackFile: () => ipcRenderer.invoke('dialog:pickTrackFile'),
   pickCookiesFile: () => ipcRenderer.invoke('dialog:pickCookiesFile'),
+  signInYouTube: () => ipcRenderer.invoke('youtube:signIn'),
+  signOutYouTube: () => ipcRenderer.invoke('youtube:signOut'),
   scanLibrary: (folders) => ipcRenderer.invoke('library:scan', folders),
   exportCatalog: () => ipcRenderer.invoke('library:exportCatalog'),
   publishCloud: () => ipcRenderer.invoke('library:publishCloud'),
@@ -285,6 +296,7 @@ const api: KaraokeDesktopApi = {
   startVdjSimulator: () => ipcRenderer.invoke('vdj:startSimulator'),
   installVdjFolderPack: () => ipcRenderer.invoke('vdj:installFolderPack'),
   installVdjProSkin: () => ipcRenderer.invoke('vdj:installProSkin'),
+  setVdjComingTimer: (message) => ipcRenderer.invoke('vdj:setComingTimer', message),
   getYtDlpStatus: () => ipcRenderer.invoke('ytdlp:status'),
   installYtDlp: () => ipcRenderer.invoke('ytdlp:install'),
   onYtDlpProgress: (cb) => {

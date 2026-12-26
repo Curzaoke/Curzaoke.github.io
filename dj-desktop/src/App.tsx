@@ -99,6 +99,7 @@ export const App: React.FC = () => {
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const vdjQrVisibleRef = useRef(false);
   const autoBannerTimerRef = useRef<number | null>(null);
+  const comingTimerRef = useRef<number | null>(null);
   const handledHostCmdIdsRef = useRef<Set<string>>(new Set());
   const hostCmdExecRef = useRef<(cmds: DjHostCommand[]) => void>(() => {});
   const deckTrackersRef = useRef<{
@@ -153,6 +154,51 @@ export const App: React.FC = () => {
   const firstPollCompleted = useRef(false);
   const activeSearchIds = useRef<Set<string>>(new Set());
   const activeSnippetIds = useRef<Set<string>>(new Set());
+
+  const clearComingStageTimer = () => {
+    if (comingTimerRef.current) {
+      window.clearInterval(comingTimerRef.current);
+      comingTimerRef.current = null;
+    }
+    window.karaokeApi.setVdjComingTimer('').catch(() => {});
+  };
+
+  const startComingStageTimer = (singerName: string, isNeedMin: boolean) => {
+    if (comingTimerRef.current) {
+      window.clearInterval(comingTimerRef.current);
+      comingTimerRef.current = null;
+    }
+    if (isNeedMin) {
+      window.karaokeApi
+        .setVdjComingTimer(`Need 1 Min: ${singerName} — heading over soon!`)
+        .catch(() => {});
+      let left = 45;
+      comingTimerRef.current = window.setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearComingStageTimer();
+        }
+      }, 1000);
+      return;
+    }
+    let secondsLeft = 60;
+    const pushTick = () => {
+      const mm = Math.floor(secondsLeft / 60);
+      const ss = String(secondsLeft % 60).padStart(2, '0');
+      window.karaokeApi
+        .setVdjComingTimer(`On Their Way: ${singerName}  •  ${mm}:${ss}`)
+        .catch(() => {});
+    };
+    pushTick();
+    comingTimerRef.current = window.setInterval(() => {
+      secondsLeft -= 1;
+      if (secondsLeft <= 0) {
+        clearComingStageTimer();
+      } else {
+        pushTick();
+      }
+    }, 1000);
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -292,7 +338,10 @@ export const App: React.FC = () => {
                 })
                 .catch(() => {});
 
-              // LIVE VDJ COMMENT MESSAGE BOARD: update the loaded Deck's Comment inside VirtualDJ in real time!
+              // LIVE VDJ COMMENT MESSAGE BOARD + LIVE ON-SCREEN TV COUNTDOWN TIMER!
+              if (settings.vdjNetworkUrl?.trim()) {
+                startComingStageTimer(gr.singerName, Boolean(isNeedMin));
+              }
               if (settings.vdjNetworkUrl?.trim() && deckTrackersRef.current) {
                 const timeTag = new Date().toLocaleTimeString([], {
                   hour: '2-digit',
@@ -1272,7 +1321,9 @@ export const App: React.FC = () => {
     try {
       const res = await window.karaokeApi.installVdjProSkin();
       notify(
-        `✨ Installed Curzaoke • Pro Skin + Curzaoke Karaoke VideoSkin! Restart VirtualDJ → pick "Curzaoke • Pro" in Interface & "Curzaoke Karaoke" in Video.`
+        res.appliedLive
+          ? `✨ Installed & activated Curzaoke • Pro Skin + Compact 2-Singer VideoSkin + Seamless Stage Loop Video in VirtualDJ!`
+          : `✨ Installed unpacked Curzaoke • Pro Skin + Compact 2-Singer VideoSkin + Seamless Stage Video (no zip extracting!) — restart VirtualDJ to see it!`
       );
       if (res.primaryPath) {
         await window.karaokeApi.revealFile(res.primaryPath);
@@ -1693,7 +1744,10 @@ export const App: React.FC = () => {
             const otherSlot = trackers[otherNum];
             const snap = deckSnapMap[num];
 
-            // A) If a pre-cued or grace-waiting deck starts playing -> buzz immediately!
+            // A) If a pre-cued deck starts playing -> clear On-My-Way countdown & buzz immediately!
+            if (slot.isMoving && comingTimerRef.current) {
+              clearComingStageTimer();
+            }
             if (slot.isMoving && slot.reqId && !slot.stageCalled) {
               if (graceTimerRef.current && graceTimerRef.current.deck === num) {
                 cancelPendingGraceCall();
@@ -1887,7 +1941,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.6.1</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.7.0</span>
           </span>
           {!vdjDockActive ? (
             <>

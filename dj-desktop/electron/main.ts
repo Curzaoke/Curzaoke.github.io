@@ -9,6 +9,7 @@ import {
   nativeImage,
   net,
   screen,
+  session,
   shell,
   Tray,
 } from 'electron';
@@ -54,15 +55,18 @@ import {
   uploadSnippetToCloud,
 } from './cloudClient';
 import { KaraokeFolderWatcher } from './folderWatcher';
+import { clearFastAudioCache } from './fastAudioPreview';
 import {
   exportVirtualDjQrOverlays,
   exportVirtualDjThemePack,
   flashVirtualDjTextBanner,
   getDefaultVirtualDjDir,
   getVirtualDjDecksState,
+  installCurzaokeStageLoopVideo,
   installCurzaokeVdjProSkin,
   installCurzaokeVdjVideoSkin,
   installVirtualDjFolderPack,
+  setVirtualDjComingTimerVar,
   loadTrackToVirtualDjDeck,
   sendTrackToVirtualDjKaraoke,
   setVirtualDjLiveBannerVar,
@@ -1113,6 +1117,109 @@ function registerIpcHandlers(): void {
     return res.filePaths[0];
   });
 
+  // Built-in 1-Click In-App YouTube Sign-In (exports clean Netscape cookies.txt automatically — zero Firefox/extension needed!)
+  ipcMain.handle('youtube:signIn', async () => {
+    const ytSession = session.fromPartition('persist:curzaoke_yt');
+    const outPath = path.join(app.getPath('userData'), 'youtube-cookies.txt');
+
+    const exportNetscapeCookies = async (): Promise<{ signedIn: boolean; cookieCount: number }> => {
+      const cookies = await ytSession.cookies.get({});
+      const ytCookies = cookies.filter(
+        (c) =>
+          c.domain &&
+          (c.domain.includes('youtube.com') ||
+            c.domain.includes('google.com') ||
+            c.domain.includes('youtu.be'))
+      );
+      const hasAuth = ytCookies.some((c) =>
+        ['SAPISID', '__Secure-3PSID', 'SID', 'LOGIN_INFO'].includes(c.name)
+      );
+      const lines = ['# Netscape HTTP Cookie File', '# Exported automatically by Curzaoke Collection'];
+      for (const c of ytCookies) {
+        const domain = c.domain?.startsWith('.') ? c.domain : `.${c.domain || 'youtube.com'}`;
+        const includeSub = domain.startsWith('.') ? 'TRUE' : 'FALSE';
+        const cPath = c.path || '/';
+        const secure = c.secure ? 'TRUE' : 'FALSE';
+        const exp = c.expirationDate ? Math.floor(c.expirationDate) : Math.floor(Date.now() / 1000) + 31536000;
+        lines.push(`${domain}\t${includeSub}\t${cPath}\t${secure}\t${exp}\t${c.name}\t${c.value}`);
+      }
+      await fs.writeFile(outPath, `${lines.join('\n')}\n`, 'utf8');
+      return { signedIn: hasAuth, cookieCount: ytCookies.length };
+    };
+
+    return new Promise<{ signedIn: boolean; cookiesPath: string; cookieCount: number }>((resolve) => {
+      let finished = false;
+      const loginWin = new BrowserWindow({
+        width: 520,
+        height: 700,
+        title: 'Sign Into YouTube — Curzaoke Collection',
+        autoHideMenuBar: true,
+        backgroundColor: '#0f172a',
+        parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+        webPreferences: {
+          partition: 'persist:curzaoke_yt',
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+
+      const finish = async () => {
+        if (finished) return;
+        finished = true;
+        try {
+          const { signedIn, cookieCount } = await exportNetscapeCookies();
+          if (signedIn) {
+            saveSettings({ ytCookiesFile: outPath, ytCookiesBrowser: '' });
+            clearFastAudioCache();
+          }
+          resolve({ signedIn, cookiesPath: signedIn ? outPath : '', cookieCount });
+        } catch {
+          resolve({ signedIn: false, cookiesPath: '', cookieCount: 0 });
+        }
+      };
+
+      const checkIfLoggedIn = async () => {
+        if (finished || loginWin.isDestroyed()) return;
+        const url = loginWin.webContents.getURL();
+        if (/^https:\/\/(www\.|m\.)?youtube\.com\//i.test(url)) {
+          const cookies = await ytSession.cookies.get({ domain: 'youtube.com' });
+          const hasAuth = cookies.some((c) =>
+            ['SAPISID', '__Secure-3PSID', 'LOGIN_INFO'].includes(c.name)
+          );
+          if (hasAuth) {
+            setTimeout(() => {
+              if (!loginWin.isDestroyed()) loginWin.close();
+            }, 900);
+          }
+        }
+      };
+
+      loginWin.webContents.on('did-navigate', () => {
+        checkIfLoggedIn().catch(() => {});
+      });
+      loginWin.webContents.on('did-finish-load', () => {
+        checkIfLoggedIn().catch(() => {});
+      });
+      loginWin.on('closed', () => {
+        finish().catch(() => {});
+      });
+
+      loginWin.loadURL(
+        'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F'
+      );
+    });
+  });
+
+  ipcMain.handle('youtube:signOut', async () => {
+    const ytSession = session.fromPartition('persist:curzaoke_yt');
+    await ytSession.clearStorageData().catch(() => {});
+    const outPath = path.join(app.getPath('userData'), 'youtube-cookies.txt');
+    await fs.rm(outPath, { force: true }).catch(() => {});
+    saveSettings({ ytCookiesFile: '', ytCookiesBrowser: '' });
+    clearFastAudioCache();
+    return { ok: true };
+  });
+
   ipcMain.handle('dialog:pickTrackFile', async () => {
     const res = await dialog.showOpenDialog({
       properties: ['openFile'],
@@ -1551,26 +1658,44 @@ function registerIpcHandlers(): void {
     return res;
   });
 
-  // 1-Click Install BOTH "Curzaoke • Pro" Interface Skin + "Curzaoke Karaoke" Zero-Blink VideoSkin!
+  // 1-Click Install UNPACKED "Curzaoke • Pro" Skin + Compact 2-Singer VideoSkin + Seamless Stage Loop Video!
   ipcMain.handle('vdj:installProSkin', async () => {
     const settings = loadSettings();
-    const distZip = path.join(__dirname, '..', 'dist', 'vdj-skins', 'Curzaoke Pro.zip');
-    const pubZip = path.join(__dirname, '..', 'public', 'vdj-skins', 'Curzaoke Pro.zip');
-    const bundledZip = app.isPackaged ? distZip : pubZip;
+    const distSkinDir = path.join(__dirname, '..', 'dist', 'vdj-skins', 'Curzaoke Pro');
+    const pubSkinDir = path.join(__dirname, '..', 'public', 'vdj-skins', 'Curzaoke Pro');
+    const bundledSkinDir = app.isPackaged ? distSkinDir : pubSkinDir;
 
     const distVideoDir = path.join(__dirname, '..', 'dist', 'vdj-videoskin', 'Curzaoke Karaoke');
     const pubVideoDir = path.join(__dirname, '..', 'public', 'vdj-videoskin', 'Curzaoke Karaoke');
     const bundledVideoDir = app.isPackaged ? distVideoDir : pubVideoDir;
 
-    const [skinRes, videoRes] = await Promise.all([
-      installCurzaokeVdjProSkin(bundledZip, settings.vdjDocsDir),
+    const distLoopDir = path.join(__dirname, '..', 'dist', 'vdj-stage-video');
+    const pubLoopDir = path.join(__dirname, '..', 'public', 'vdj-stage-video');
+    const bundledLoopDir = app.isPackaged ? distLoopDir : pubLoopDir;
+
+    const [skinRes, videoRes, loopRes] = await Promise.all([
+      installCurzaokeVdjProSkin(bundledSkinDir, settings.vdjDocsDir),
       installCurzaokeVdjVideoSkin(bundledVideoDir, settings.vdjDocsDir),
+      installCurzaokeStageLoopVideo(bundledLoopDir, settings.vdjDocsDir, settings.vdjNetworkUrl),
     ]);
     return {
       installedPaths: [...skinRes.installedPaths, ...videoRes.installedDirs],
       primaryPath: skinRes.primaryPath,
       videoSkinDir: videoRes.primaryDir,
+      stageVideoPath: loopRes.videoPath,
+      appliedLive: loopRes.appliedLive,
     };
+  });
+
+  ipcMain.handle('vdj:setComingTimer', async (_e, message: string) => {
+    const settings = loadSettings();
+    if (!settings.vdjNetworkUrl.trim()) return { ok: false };
+    try {
+      await setVirtualDjComingTimerVar(settings.vdjNetworkUrl, message || '');
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
   });
 
   // Automatic yt-dlp.exe detector & 1-click installer

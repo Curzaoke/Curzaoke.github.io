@@ -1,5 +1,6 @@
 package com.curzaoke.host
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,6 +22,13 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -36,6 +44,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class FloatingHostService : Service() {
 
@@ -46,6 +55,7 @@ class FloatingHostService : Service() {
         const val NOTIF_ID_REQUEST = 4402
 
         const val ACTION_SHOW = "com.curzaoke.host.SHOW"
+        const val ACTION_HIDE_TEMP = "com.curzaoke.host.HIDE_TEMP"
         const val ACTION_UPDATE_BADGE = "com.curzaoke.host.UPDATE_BADGE"
         const val ACTION_RELOAD_CONFIG = "com.curzaoke.host.RELOAD_CONFIG"
         const val ACTION_STOP = "com.curzaoke.host.STOP"
@@ -56,11 +66,24 @@ class FloatingHostService : Service() {
     }
 
     private var windowManager: WindowManager? = null
+
+    // 1. Floating pure-pick bubble + preview pill
     private var rootContainer: LinearLayout? = null
     private var bubbleFrame: FrameLayout? = null
     private var badgeView: TextView? = null
     private var previewPill: TextView? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+
+    // 2. Messenger-style bottom-center Drag-to-X dismiss target!
+    private var dismissZoneView: FrameLayout? = null
+    private var dismissCircle: TextView? = null
+    private var isOverDismiss = false
+
+    // 3. Messenger-style Unfurl Overlay Card (renders Host Remote right OVER WhatsApp / Spotify!)
+    private var overlayRoot: FrameLayout? = null
+    private var overlayCard: LinearLayout? = null
+    private var overlayWebView: WebView? = null
+    private var isOverlayExpanded = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var poller: ScheduledExecutorService? = null
@@ -79,19 +102,28 @@ class FloatingHostService : Service() {
         createNotificationChannels()
         startForeground(NOTIF_ID_SERVICE, buildForegroundNotification())
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        createDismissZone()
         createBubbleView()
         startBackgroundPoller()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Closing the app from Android Recents also closes the floating pick overlay cleanly!
+        stopSelf()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(MainActivity.KEY_BUBBLE_ENABLED, false)
-                    .apply()
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_HIDE_TEMP -> {
+                mainHandler.post {
+                    collapseMessengerOverlay(immediate = true)
+                    rootContainer?.visibility = View.GONE
+                }
             }
             ACTION_UPDATE_BADGE -> {
                 lastBadgeCount = intent.getIntExtra(EXTRA_BADGE_COUNT, 0)
@@ -114,6 +146,100 @@ class FloatingHostService : Service() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    private fun createDismissZone() {
+        val wrapper = FrameLayout(this).apply {
+            visibility = View.GONE
+            alpha = 0f
+        }
+        val circleBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#CC0B142C"))
+            setStroke(dp(2), Color.parseColor("#94A3B8"))
+        }
+        val xCircle = TextView(this).apply {
+            text = "✕"
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = circleBg
+            elevation = dp(10).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(64), dp(64)).apply {
+                gravity = Gravity.CENTER
+            }
+        }
+        wrapper.addView(xCircle)
+
+        val params = WindowManager.LayoutParams(
+            dp(96),
+            dp(96),
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(42)
+        }
+        dismissZoneView = wrapper
+        dismissCircle = xCircle
+        windowManager?.addView(wrapper, params)
+    }
+
+    private fun showDismissZone(show: Boolean) {
+        val zone = dismissZoneView ?: return
+        if (show) {
+            zone.visibility = View.VISIBLE
+            zone.translationY = dp(40).toFloat()
+            zone.alpha = 0f
+            zone.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(170)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            zone.animate()
+                .translationY(dp(40).toFloat())
+                .alpha(0f)
+                .setDuration(140)
+                .withEndAction { zone.visibility = View.GONE }
+                .start()
+        }
+    }
+
+    private fun highlightDismissZone(active: Boolean) {
+        if (isOverDismiss == active) return
+        isOverDismiss = active
+        val circle = dismissCircle ?: return
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (active) {
+                setColor(Color.parseColor("#E6DC2626"))
+                setStroke(dp(2), Color.parseColor("#FECACA"))
+            } else {
+                setColor(Color.parseColor("#CC0B142C"))
+                setStroke(dp(2), Color.parseColor("#94A3B8"))
+            }
+        }
+        circle.background = bg
+        circle.animate()
+            .scaleX(if (active) 1.22f else 1f)
+            .scaleY(if (active) 1.22f else 1f)
+            .setDuration(120)
+            .start()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun createBubbleView() {
         if (rootContainer != null) return
 
@@ -122,10 +248,10 @@ class FloatingHostService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Messenger-style floating preview pill that pops out beside the Curzaoke Pick on new requests!
+        // Messenger-style floating preview pill on new requests
         val pillBg = GradientDrawable().apply {
             cornerRadius = dp(18).toFloat()
-            setColor(Color.parseColor("#EE0B1638"))
+            setColor(Color.parseColor("#F00B1638"))
             setStroke(dp(2), Color.parseColor("#F5DC86"))
         }
         val preview = TextView(this).apply {
@@ -147,41 +273,26 @@ class FloatingHostService : Service() {
             }
             setOnClickListener {
                 visibility = View.GONE
-                openHostActivity()
+                expandMessengerOverlay()
             }
         }
         previewPill = preview
         container.addView(preview)
 
-        // Floating 3D Curzaoke Pick Crest + Live Badge
-        val sizePx = dp(64)
+        // PURE Transparent Curzaoke Guitar Pick Icon (EXACT same pick shape as desktop EXE — zero dark circle!)
+        val pickSize = dp(64)
         val bubble = FrameLayout(this)
 
-        val circleBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#0B1638"))
-            setStroke(dp(2), Color.parseColor("#F5DC86"))
-        }
-        val pickWrap = FrameLayout(this).apply {
-            background = circleBg
+        val pickImg = ImageView(this).apply {
+            setImageResource(R.drawable.curzaoke_pick)
+            scaleType = ImageView.ScaleType.FIT_CENTER
             elevation = dp(10).toFloat()
-            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx).apply {
+            layoutParams = FrameLayout.LayoutParams(pickSize, pickSize).apply {
                 gravity = Gravity.BOTTOM or Gravity.START
                 setMargins(dp(4), dp(8), dp(8), dp(4))
             }
         }
-        val pickImg = ImageView(this).apply {
-            setImageResource(R.drawable.curzaoke_pick)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val pad = dp(9)
-            setPadding(pad, pad, pad, pad)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        pickWrap.addView(pickImg)
-        bubble.addView(pickWrap)
+        bubble.addView(pickImg)
 
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -195,7 +306,7 @@ class FloatingHostService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             visibility = View.GONE
-            elevation = dp(12).toFloat()
+            elevation = dp(14).toFloat()
             layoutParams = FrameLayout.LayoutParams(dp(24), dp(24)).apply {
                 gravity = Gravity.TOP or Gravity.END
             }
@@ -205,17 +316,10 @@ class FloatingHostService : Service() {
         bubbleFrame = bubble
         container.addView(bubble)
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
+            overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -231,6 +335,7 @@ class FloatingHostService : Service() {
         var moved = false
 
         bubble.setOnTouchListener { _, event ->
+            val dm = resources.displayMetrics
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
@@ -238,39 +343,59 @@ class FloatingHostService : Service() {
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     moved = false
+                    isOverDismiss = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    // Since gravity is TOP|END, dragging left increases x from the right edge!
                     val dx = (initialTouchX - event.rawX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                    if (!moved && (abs(dx) > dp(8) || abs(dy) > dp(8))) {
                         moved = true
+                        if (!isOverlayExpanded) {
+                            showDismissZone(true)
+                        }
                     }
-                    params.x = (initialX + dx).coerceAtLeast(0)
-                    params.y = (initialY + dy).coerceAtLeast(dp(24))
-                    windowManager?.updateViewLayout(container, params)
+                    if (moved) {
+                        params.x = (initialX + dx).coerceAtLeast(0)
+                        params.y = (initialY + dy).coerceAtLeast(dp(24))
+                        windowManager?.updateViewLayout(container, params)
+
+                        if (!isOverlayExpanded) {
+                            // Check proximity to bottom-center X dismiss zone
+                            val targetX = dm.widthPixels / 2f
+                            val targetY = dm.heightPixels - dp(90).toFloat()
+                            val dist = hypot(event.rawX - targetX, event.rawY - targetY)
+                            highlightDismissZone(dist < dp(78))
+                        }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        // Messenger-style TOGGLE: tap opens Host Remote when minimized, closes/minimizes it when open!
-                        previewPill?.visibility = View.GONE
-                        if (MainActivity.isInForeground) {
-                            MainActivity.minimizeFromBubble()
-                        } else {
-                            openHostActivity()
+                    if (moved) {
+                        val shouldDismiss = isOverDismiss && !isOverlayExpanded
+                        showDismissZone(false)
+                        highlightDismissZone(false)
+                        if (shouldDismiss) {
+                            stopSelf()
+                            return@setOnTouchListener true
                         }
-                    } else {
-                        // Snap smoothly to nearest edge (right or left)
-                        val screenW = resources.displayMetrics.widthPixels
-                        val bubbleCenterFromRight = params.x + sizePx / 2
+                        // Snap smoothly to nearest edge
+                        val screenW = dm.widthPixels
+                        val bubbleCenterFromRight = params.x + pickSize / 2
                         params.x = if (bubbleCenterFromRight > screenW / 2) {
-                            (screenW - sizePx - dp(16)).coerceAtLeast(0)
+                            (screenW - pickSize - dp(16)).coerceAtLeast(0)
                         } else {
                             dp(6)
                         }
                         windowManager?.updateViewLayout(container, params)
+                    } else {
+                        // Messenger-style SMOOTH UNFURL / COLLAPSE right OVER the user's current screen!
+                        previewPill?.visibility = View.GONE
+                        if (isOverlayExpanded) {
+                            collapseMessengerOverlay()
+                        } else {
+                            expandMessengerOverlay()
+                        }
                     }
                     true
                 }
@@ -279,17 +404,178 @@ class FloatingHostService : Service() {
         }
 
         rootContainer = container
-        layoutParams = params
+        bubbleParams = params
         windowManager?.addView(container, params)
     }
 
-    private fun openHostActivity() {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun ensureMessengerOverlay() {
+        if (overlayRoot != null) return
+
+        val dm = resources.displayMetrics
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#88020512"))
+            alpha = 0f
+            setOnClickListener { collapseMessengerOverlay() }
         }
-        startActivity(openIntent)
+
+        val cardBg = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.parseColor("#040818"))
+            setStroke(dp(2), Color.parseColor("#ECC968"))
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg
+            clipToOutline = true
+            elevation = dp(18).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                (dm.widthPixels * 0.94f).toInt(),
+                (dm.heightPixels * 0.80f).toInt()
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(18)
+            }
+        }
+
+        // Sleek Top Mini-Bar on the Unfurled Drawer (Pick Logo + "Curzaoke Host" + Minimize/Close)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1638"))
+            setPadding(dp(14), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(46)
+            )
+        }
+        val hPick = ImageView(this).apply {
+            setImageResource(R.drawable.curzaoke_pick)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                marginEnd = dp(8)
+            }
+        }
+        val hTitle = TextView(this).apply {
+            text = "Curzaoke Host"
+            setTextColor(Color.parseColor("#F8E49C"))
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val hClose = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setOnClickListener { collapseMessengerOverlay() }
+        }
+        header.addView(hPick)
+        header.addView(hTitle)
+        header.addView(hClose)
+        card.addView(header)
+
+        val wv = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#03060F"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.userAgentString = "${settings.userAgentString} CurzaokeHostAndroid/${MainActivity.CURRENT_VERSION}"
+            webChromeClient = WebChromeClient()
+            webViewClient = WebViewClient()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        wv.loadUrl(MainActivity.HOST_URL)
+        card.addView(wv)
+
+        root.addView(card)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            dimAmount = 0.35f
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+
+        overlayRoot = root
+        overlayCard = card
+        overlayWebView = wv
+        windowManager?.addView(root, params)
+
+        // Ensure floating pick bubble stays ON TOP of the unfurled drawer so tapping it closes smoothly!
+        rootContainer?.let { rc ->
+            bubbleParams?.let { bp ->
+                try {
+                    windowManager?.removeView(rc)
+                    bp.y = dp(32)
+                    bp.x = dp(10)
+                    windowManager?.addView(rc, bp)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun expandMessengerOverlay() {
+        if (isOverlayExpanded) return
+        ensureMessengerOverlay()
+        isOverlayExpanded = true
+
+        val root = overlayRoot ?: return
+        val card = overlayCard ?: return
+        root.visibility = View.VISIBLE
+        root.alpha = 0f
+        card.scaleX = 0.86f
+        card.scaleY = 0.86f
+        card.translationY = -dp(24).toFloat()
+        card.alpha = 0f
+
+        root.animate().alpha(1f).setDuration(190).start()
+        card.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(240)
+            .setInterpolator(OvershootInterpolator(0.75f))
+            .start()
+    }
+
+    private fun collapseMessengerOverlay(immediate: Boolean = false) {
+        if (!isOverlayExpanded) return
+        isOverlayExpanded = false
+        val root = overlayRoot ?: return
+        val card = overlayCard ?: return
+
+        if (immediate) {
+            root.visibility = View.GONE
+            return
+        }
+
+        root.animate().alpha(0f).setDuration(160).start()
+        card.animate()
+            .scaleX(0.86f)
+            .scaleY(0.86f)
+            .translationY(-dp(20).toFloat())
+            .alpha(0f)
+            .setDuration(170)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { root.visibility = View.GONE }
+            .start()
     }
 
     private fun updateBadgeUi(count: Int) {
@@ -304,13 +590,13 @@ class FloatingHostService : Service() {
 
     private fun showBubbleToastPreview(message: String) {
         mainHandler.post {
+            if (isOverlayExpanded) return@post
             val pill = previewPill ?: return@post
             pill.text = message
             pill.visibility = View.VISIBLE
 
-            // Subtle Messenger-style pop animation on the Curzaoke Pick!
             bubbleFrame?.let { bf ->
-                bf.animate().scaleX(1.16f).scaleY(1.16f).setDuration(140).withEndAction {
+                bf.animate().scaleX(1.18f).scaleY(1.18f).setDuration(140).withEndAction {
                     bf.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
                 }.start()
             }
@@ -349,8 +635,7 @@ class FloatingHostService : Service() {
                 setRequestProperty("Authorization", "Bearer $passkey")
             }
 
-            val code = conn.responseCode
-            if (code != 200) {
+            if (conn.responseCode != 200) {
                 conn.disconnect()
                 return
             }
@@ -417,20 +702,15 @@ class FloatingHostService : Service() {
                 }
                 val bodyText = "${newest.first} — ${newest.second}"
                 showRequestAlertNotification(titleText, bodyText)
-                if (!MainActivity.isInForeground) {
-                    showBubbleToastPreview("New: $bodyText")
-                }
+                showBubbleToastPreview("New: $bodyText")
             }
 
             if (newReplies.isNotEmpty()) {
                 val replyMsg = newReplies.last()
                 showRequestAlertNotification("Curzaoke Stage Update", replyMsg)
-                if (!MainActivity.isInForeground) {
-                    showBubbleToastPreview(replyMsg)
-                }
+                showBubbleToastPreview(replyMsg)
             }
         } catch (_: Exception) {
-            // Network hiccup — retry on next tick silently
         }
     }
 
@@ -469,9 +749,7 @@ class FloatingHostService : Service() {
                 CHANNEL_BUBBLE,
                 "Curzaoke Floating Host Bubble",
                 NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps the Curzaoke Pick bubble floating for quick DJ booth access."
-            }
+            )
             nm.createNotificationChannel(serviceChannel)
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -480,7 +758,6 @@ class FloatingHostService : Service() {
                 "New Karaoke Requests",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Instant alerts when guests submit a karaoke song or tap On My Way."
                 enableVibration(true)
                 enableLights(true)
                 lightColor = Color.parseColor("#F5DC86")
@@ -512,9 +789,9 @@ class FloatingHostService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_BUBBLE)
             .setSmallIcon(R.drawable.curzaoke_pick)
             .setContentTitle("Curzaoke Host Bubble Active")
-            .setContentText("Tap the floating Curzaoke Pick to open or close Host Remote.")
+            .setContentText("Tap the floating Curzaoke Pick to unfurl over any app, or drag to X.")
             .setContentIntent(openIntent)
-            .addAction(0, "Turn Off", stopIntent)
+            .addAction(0, "Close Bubble", stopIntent)
             .setOngoing(true)
             .build()
     }
@@ -525,12 +802,18 @@ class FloatingHostService : Service() {
         poller?.shutdownNow()
         poller = null
         hidePreviewRunnable?.let { mainHandler.removeCallbacks(it) }
-        rootContainer?.let {
-            try {
-                windowManager?.removeView(it)
-            } catch (_: Exception) {
+        overlayWebView?.destroy()
+        overlayWebView = null
+        for (v in listOf(overlayRoot, dismissZoneView, rootContainer)) {
+            if (v != null) {
+                try {
+                    windowManager?.removeView(v)
+                } catch (_: Exception) {
+                }
             }
         }
+        overlayRoot = null
+        dismissZoneView = null
         rootContainer = null
     }
 }

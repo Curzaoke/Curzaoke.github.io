@@ -486,15 +486,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div>
                   <div className="label-inline">
                     <MonitorPlay size={15} className="text-accent" />
-                    <strong>Curzaoke • Pro Skin + Zero-Blink Karaoke VideoSkin</strong>
+                    <strong>Curzaoke • Pro Skin + 2-Singer VideoSkin + Animated Stage Video</strong>
                   </div>
                   <div className="muted-xs">
-                    1-click installs <strong>both</strong> our Midnight Navy &amp; Gold{' '}
-                    <em>Curzaoke • Pro</em> VirtualDJ 2026 skin (with built-in{' '}
-                    <strong>QR SCREEN</strong>, <strong>KARAOKE</strong>, <strong>SIDELIST</strong>,
-                    &amp; <strong>VIDEO</strong> buttons) <strong>AND</strong> our native zero-blink{' '}
-                    <em>Curzaoke Karaoke</em> VideoSkin (sleek bottom &ldquo;Now Singing&rdquo; bar,
-                    no Up Next spoilers)!
+                    1-click replaces any old skin automatically (no zip extracting!) — installs the
+                    unpacked 3D <em>Curzaoke • Pro</em> skin, the compact 2-singer{' '}
+                    <em>Curzaoke Karaoke</em> VideoSkin (with live On-My-Way TV timer!), AND our
+                    seamless looping Curzaoke Stage Video!
                   </div>
                 </div>
                 <button
@@ -511,7 +509,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   }}
                 >
                   {installingSkin ? <Loader2 size={14} className="spin" /> : null}
-                  {installingSkin ? 'Installing…' : '✨ Install Skin & VideoSkin'}
+                  {installingSkin ? 'Installing…' : '✨ Install All into VDJ'}
                 </button>
               </div>
 
@@ -640,8 +638,56 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </span>
               </label>
 
+              <div className="control-card">
+                <div>
+                  <div className="label-inline">
+                    <KeyRound size={15} className="text-accent" />
+                    <strong>1-Click In-App YouTube Sign-In (Stops Bot Checks!)</strong>
+                  </div>
+                  <div className="muted-xs" style={{ marginTop: 3 }}>
+                    {ytCookiesFile
+                      ? '✅ Signed in! Curzaoke uses your saved session for ad-free karaoke previews & downloads (zero Firefox or cookie files needed).'
+                      : 'Sign into any free YouTube account once inside Curzaoke to eliminate "Confirm you\'re not a bot" errors on pub Wi-Fi!'}
+                  </div>
+                </div>
+                <div className="btn-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${ytCookiesFile ? 'btn-secondary' : 'btn-primary'}`}
+                    onClick={async () => {
+                      onNotify('Opening YouTube sign-in window…');
+                      const res = await window.karaokeApi.signInYouTube();
+                      if (res.signedIn && res.cookiesPath) {
+                        setYtCookiesFile(res.cookiesPath);
+                        setYtCookiesBrowser('');
+                        onNotify(
+                          `✅ YouTube signed in (${res.cookieCount} cookies saved)! Previews & downloads will now bypass bot checks.`
+                        );
+                      } else {
+                        onNotify('Sign-in window closed before completing YouTube login.');
+                      }
+                    }}
+                  >
+                    {ytCookiesFile ? 'Re-Sign In' : 'Sign Into YouTube'}
+                  </button>
+                  {ytCookiesFile ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={async () => {
+                        await window.karaokeApi.signOutYouTube();
+                        setYtCookiesFile('');
+                        onNotify('Signed out of YouTube session.');
+                      }}
+                    >
+                      Sign Out
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
               <label className="field">
-                <span>YouTube Sign-In Helper (Fixes &ldquo;Confirm you&apos;re not a bot&rdquo;)</span>
+                <span>Advanced Browser / Cookies File Fallback (Optional)</span>
                 <div className="inline-form">
                   <select
                     value={ytCookiesBrowser}
@@ -651,8 +697,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       )
                     }
                   >
-                    <option value="">Off (Default — no browser login)</option>
-                    <option value="firefox">Firefox (Recommended — works while open)</option>
+                    <option value="">Off (Use Built-In Android VR + In-App Sign-In)</option>
+                    <option value="firefox">Firefox</option>
                     <option value="edge">Microsoft Edge (close Edge first)</option>
                     <option value="chrome">Google Chrome (close Chrome first)</option>
                     <option value="brave">Brave (close Brave first)</option>
@@ -667,21 +713,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   >
                     <FolderOpen size={14} /> cookies.txt
                   </button>
-                  {ytCookiesFile ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => setYtCookiesFile('')}
-                    >
-                      Clear
-                    </button>
-                  ) : null}
                 </div>
-                <span className="muted-xs">
-                  {ytCookiesFile
-                    ? `Using custom cookies file: ${ytCookiesFile}`
-                    : 'Sign into YouTube in Firefox once and select Firefox here to stop YouTube bot checks.'}
-                </span>
               </label>
             </div>
 
@@ -846,7 +878,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="muted-xs" style={{ marginTop: 3 }}>
                     {appUpdate?.updateAvailable
                       ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
-                      : `Installed version: v${appUpdate?.currentVersion || '1.6.1'} • Auto-checks GitHub Releases on startup.`}
+                      : `Installed version: v${appUpdate?.currentVersion || '1.7.0'} • Auto-checks GitHub Releases on startup.`}
                   </div>
                 </div>
                 {appUpdate?.updateAvailable ? (

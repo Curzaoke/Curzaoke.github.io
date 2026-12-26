@@ -2,6 +2,7 @@ package com.curzaoke.host
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -20,39 +21,36 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import java.lang.ref.WeakReference
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private val ioExec = Executors.newSingleThreadExecutor()
 
     companion object {
         const val HOST_URL = "https://curzaoke.github.io/?host=1"
+        const val CURRENT_VERSION = "1.7.0"
+        const val RELEASES_API = "https://api.github.com/repos/Curzaoke/Curzaoke.github.io/releases/latest"
         const val PREFS_NAME = "curzaoke_host_prefs"
         const val KEY_API_BASE = "api_base"
         const val KEY_GIG_ID = "gig_id"
         const val KEY_PASSKEY = "passkey"
         const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         const val REQ_NOTIF_PERM = 5501
-
-        @Volatile
-        var isInForeground: Boolean = false
-
-        @Volatile
-        private var currentRef: WeakReference<MainActivity>? = null
-
-        fun minimizeFromBubble() {
-            val act = currentRef?.get() ?: return
-            act.runOnUiThread {
-                act.moveTaskToBack(true)
-            }
-        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        currentRef = WeakReference(this)
 
         requestNotificationPermissionIfNeeded()
 
@@ -63,7 +61,7 @@ class MainActivity : AppCompatActivity() {
             settings.databaseEnabled = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mediaPlaybackRequiresUserGesture = false
-            settings.userAgentString = "${settings.userAgentString} CurzaokeHostAndroid/1.6.1"
+            settings.userAgentString = "${settings.userAgentString} CurzaokeHostAndroid/$CURRENT_VERSION"
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -89,11 +87,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
         webView.loadUrl(HOST_URL)
 
-        // Auto-start floating bubble + background notifications if user already enabled it & granted permission!
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BUBBLE_ENABLED, true) && Settings.canDrawOverlays(this)) {
-            startBubbleService()
-        }
+        // Check GitHub Releases quietly for newer Android Host APK updates (installs cleanly over top!)
+        checkForSelfUpdate()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -112,19 +107,29 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        currentRef = WeakReference(this)
-        isInForeground = true
-
-        // Keep the Messenger-style Curzaoke Pick bubble visible & synced even while open (so tapping it closes/minimizes!)
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BUBBLE_ENABLED, false) && Settings.canDrawOverlays(this)) {
-            startBubbleService()
+        // When user is actively inside the full app, hide the floating overlay temporarily
+        if (FloatingHostService.isRunning) {
+            startBubbleService(FloatingHostService.ACTION_HIDE_TEMP)
         }
     }
 
     override fun onPause() {
         super.onPause()
-        isInForeground = false
+        // When user switches to WhatsApp / Spotify / Home, show the floating Curzaoke Pick bubble automatically!
+        // (If the user is actually closing/finishing the app, onDestroy stops the service cleanly!)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (!isFinishing && prefs.getBoolean(KEY_BUBBLE_ENABLED, true) && Settings.canDrawOverlays(this)) {
+            startBubbleService(FloatingHostService.ACTION_SHOW)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Closing the app cleanly closes the floating pick overlay too!
+        if (isFinishing) {
+            stopService(Intent(this, FloatingHostService::class.java))
+        }
+        ioExec.shutdownNow()
     }
 
     private fun startBubbleService(actionName: String = FloatingHostService.ACTION_SHOW) {
@@ -144,7 +149,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, true).apply()
             Toast.makeText(
                 this,
-                "Allow 'Display over other apps' for Curzaoke Host to turn on the floating bubble!",
+                "Allow 'Display over other apps' for Curzaoke Host to enable the Messenger-style bubble!",
                 Toast.LENGTH_LONG
             ).show()
             val intent = Intent(
@@ -155,18 +160,113 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val nowEnabled = !FloatingHostService.isRunning
-        prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, nowEnabled).apply()
-        if (nowEnabled) {
-            startBubbleService()
+        val next = !prefs.getBoolean(KEY_BUBBLE_ENABLED, true)
+        prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, next).apply()
+        if (next) {
             Toast.makeText(
                 this,
-                "Curzaoke Bubble ON! Tap the floating pick anytime to open or close Host.",
-                Toast.LENGTH_SHORT
+                "Floating Curzaoke Pick ON! Minimize to float it over any app (tap to unfurl, drag to X to dismiss).",
+                Toast.LENGTH_LONG
             ).show()
+            moveTaskToBack(true)
+            startBubbleService(FloatingHostService.ACTION_SHOW)
         } else {
             stopService(Intent(this, FloatingHostService::class.java))
-            Toast.makeText(this, "Curzaoke Bubble turned OFF.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Floating Curzaoke Pick turned OFF.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun compareSemver(a: String, b: String): Int {
+        val pa = a.removePrefix("android-host-v").removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val pb = b.removePrefix("android-host-v").removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val va = pa.getOrElse(i) { 0 }
+            val vb = pb.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
+    private fun checkForSelfUpdate() {
+        ioExec.execute {
+            try {
+                val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "CurzaokeHostAndroid/$CURRENT_VERSION")
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@execute
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                val tag = json.optString("tag_name", "")
+                if (!tag.startsWith("android-host-v")) return@execute
+                if (compareSemver(tag, CURRENT_VERSION) <= 0) return@execute
+
+                val assets = json.optJSONArray("assets") ?: return@execute
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = a.optString("browser_download_url", "")
+                        break
+                    }
+                }
+                if (apkUrl.isEmpty()) return@execute
+
+                val cleanVer = tag.removePrefix("android-host-v")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    AlertDialog.Builder(this)
+                        .setTitle("Curzaoke Host Update Ready (v$cleanVer)")
+                        .setMessage("A newer version of Curzaoke Host is ready. Install right over the top — your passkey stays saved!")
+                        .setPositiveButton("Download & Update") { _, _ ->
+                            downloadAndInstallApk(apkUrl, cleanVer)
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            } catch (_: Exception) {
+                // ignore offline checks
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String, version: String) {
+        Toast.makeText(this, "Downloading Curzaoke Host v$version…", Toast.LENGTH_SHORT).show()
+        ioExec.execute {
+            try {
+                val dir = File(cacheDir, "updates").apply { mkdirs() }
+                val outFile = File(dir, "Curzaoke-Host-$version.apk")
+                val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                }
+                conn.inputStream.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                conn.disconnect()
+
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                }
+                runOnUiThread { startActivity(installIntent) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Update download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -175,6 +275,7 @@ class MainActivity : AppCompatActivity() {
         if (webView.canGoBack()) {
             webView.goBack()
         } else {
+            // Back cleanly minimizes into the floating Curzaoke Pick bubble if enabled!
             moveTaskToBack(true)
         }
     }

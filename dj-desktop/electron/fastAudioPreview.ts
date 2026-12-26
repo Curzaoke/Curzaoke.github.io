@@ -1,8 +1,83 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import { net } from 'electron';
+import { loadSettings } from './store';
 
-const ANDROID_CLIENT_VERSION = '20.10.38';
-const ANDROID_UA = `com.google.android.youtube/${ANDROID_CLIENT_VERSION} (Linux; U; Android 11) gzip`;
+interface InnerTubeClientProfile {
+  name: string;
+  clientName: string;
+  clientVersion: string;
+  headerClientName: string;
+  userAgent: string;
+  extraClientFields: Record<string, unknown>;
+}
+
+// Cascade of InnerTube clients: ANDROID_VR & IOS bypass YouTube's 2025/2026 PO-token & bot check cleanly!
+const INNERTUBE_PROFILES: InnerTubeClientProfile[] = [
+  {
+    name: 'ANDROID_VR',
+    clientName: 'ANDROID_VR',
+    clientVersion: '1.60.19',
+    headerClientName: '28',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extraClientFields: {
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      osName: 'Android',
+      osVersion: '12L',
+      androidSdkVersion: 32,
+    },
+  },
+  {
+    name: 'IOS',
+    clientName: 'IOS',
+    clientVersion: '20.10.4',
+    headerClientName: '5',
+    userAgent:
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    extraClientFields: {
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.3.2.22D82',
+    },
+  },
+  {
+    name: 'ANDROID',
+    clientName: 'ANDROID',
+    clientVersion: '20.10.38',
+    headerClientName: '3',
+    userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+    extraClientFields: {
+      androidSdkVersion: 30,
+    },
+  },
+];
+
+function readOptionalYouTubeCookieHeader(): string {
+  try {
+    const s = loadSettings();
+    const filePath = s.ytCookiesFile?.trim();
+    if (!filePath || !fs.existsSync(filePath)) return '';
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const pairs: string[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const cols = trimmed.split('\t');
+      if (cols.length >= 7) {
+        const domain = cols[0].toLowerCase();
+        if (domain.includes('youtube.com') || domain.includes('google.com')) {
+          pairs.push(`${cols[5]}=${cols[6]}`);
+        }
+      }
+    }
+    return pairs.join('; ');
+  } catch {
+    return '';
+  }
+}
 
 export interface FastKaraokeAudioMeta {
   videoId: string;
@@ -11,6 +86,7 @@ export interface FastKaraokeAudioMeta {
   contentLength: number;
   durationSec: number;
   title: string;
+  userAgent: string;
 }
 
 const metaCache = new Map<string, { meta: FastKaraokeAudioMeta; expiresAt: number }>();
@@ -22,6 +98,11 @@ const audioBufferCache = new Map<
 let previewServer: http.Server | null = null;
 let previewServerPort = 0;
 
+export function clearFastAudioCache(): void {
+  metaCache.clear();
+  audioBufferCache.clear();
+}
+
 export function extractVideoId(input: string): string | null {
   const trimmed = input.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
@@ -32,49 +113,42 @@ export function extractVideoId(input: string): string | null {
   return m ? m[1] : null;
 }
 
-/**
- * Pure-JS YouTube Android InnerTube audio resolver (~0.3–0.6 seconds!).
- * Zero yt-dlp cold start, zero PyInstaller unpacking, zero JS runtime!
- */
-export async function resolveFastKaraokeAudio(
-  videoIdOrUrl: string
+async function tryProfileResolve(
+  videoId: string,
+  profile: InnerTubeClientProfile,
+  cookieHeader: string
 ): Promise<FastKaraokeAudioMeta> {
-  const videoId = extractVideoId(videoIdOrUrl);
-  if (!videoId) {
-    throw new Error('Invalid YouTube video URL or ID');
-  }
-
-  const cached = metaCache.get(videoId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.meta;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': profile.userAgent,
+    'X-YouTube-Client-Name': profile.headerClientName,
+    'X-YouTube-Client-Version': profile.clientVersion,
+  };
+  if (cookieHeader) {
+    headers.Cookie = cookieHeader;
   }
 
   const res = await net.fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': ANDROID_UA,
-      'X-YouTube-Client-Name': '3',
-      'X-YouTube-Client-Version': ANDROID_CLIENT_VERSION,
-    },
+    headers,
     body: JSON.stringify({
       videoId,
       contentCheckOk: true,
       racyCheckOk: true,
       context: {
         client: {
-          clientName: 'ANDROID',
-          clientVersion: ANDROID_CLIENT_VERSION,
-          androidSdkVersion: 30,
+          clientName: profile.clientName,
+          clientVersion: profile.clientVersion,
           hl: 'en',
           gl: 'GB',
+          ...profile.extraClientFields,
         },
       },
     }),
   });
 
   if (!res.ok) {
-    throw new Error(`YouTube player HTTP ${res.status}`);
+    throw new Error(`${profile.name} HTTP ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -97,7 +171,7 @@ export async function resolveFastKaraokeAudio(
   };
 
   if (data.playabilityStatus?.status !== 'OK') {
-    throw new Error(data.playabilityStatus?.reason || 'YouTube track unavailable');
+    throw new Error(data.playabilityStatus?.reason || `${profile.name} unavailable`);
   }
 
   const adaptive = data.streamingData?.adaptiveFormats ?? [];
@@ -112,29 +186,60 @@ export async function resolveFastKaraokeAudio(
     combined.find((f) => Boolean(f.url));
 
   if (!picked?.url) {
-    throw new Error('No direct audio stream available for this video');
+    throw new Error(`${profile.name}: no direct audio stream`);
   }
 
-  const meta: FastKaraokeAudioMeta = {
+  return {
     videoId,
     audioUrl: picked.url,
     mimeType: picked.mimeType?.split(';')[0] || 'audio/mp4',
     contentLength: Number(picked.contentLength) || 0,
     durationSec: Number(data.videoDetails?.lengthSeconds) || 180,
     title: data.videoDetails?.title || '',
+    userAgent: profile.userAgent,
   };
+}
 
-  metaCache.set(videoId, {
-    meta,
-    expiresAt: Date.now() + 20 * 60 * 1000,
-  });
-  return meta;
+/**
+ * Pure-JS YouTube InnerTube audio resolver (~0.3–0.6 seconds!).
+ * Cascades ANDROID_VR -> IOS -> ANDROID (with optional saved YouTube session cookies)
+ * to avoid "Sign in to confirm you're not a bot" errors on karaoke audio previews!
+ */
+export async function resolveFastKaraokeAudio(
+  videoIdOrUrl: string
+): Promise<FastKaraokeAudioMeta> {
+  const videoId = extractVideoId(videoIdOrUrl);
+  if (!videoId) {
+    throw new Error('Invalid YouTube video URL or ID');
+  }
+
+  const cached = metaCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.meta;
+  }
+
+  const cookieHeader = readOptionalYouTubeCookieHeader();
+  let lastErr: Error | null = null;
+
+  for (const profile of INNERTUBE_PROFILES) {
+    try {
+      const meta = await tryProfileResolve(videoId, profile, cookieHeader);
+      metaCache.set(videoId, {
+        meta,
+        expiresAt: Date.now() + 20 * 60 * 1000,
+      });
+      return meta;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  throw lastErr ?? new Error('Could not resolve karaoke audio stream');
 }
 
 /**
  * Fetches ONLY the first ~350 KB (~55s of 48kbps M4A audio, including MP4 init header)
- * using an explicit bounded HTTP Range header (required by YouTube Android itag 139 to avoid 403!).
- * Cached in memory for 15 mins (max 25 tracks) so local <audio> seeking is 0ms and never hits 403!
+ * using an explicit bounded HTTP Range header (matching client User-Agent to avoid 403!).
  */
 export async function fetchFastKaraokeAudioBuffer(videoId: string): Promise<{
   buffer: Buffer;
@@ -149,19 +254,18 @@ export async function fetchFastKaraokeAudioBuffer(videoId: string): Promise<{
   const sliceEnd = meta.contentLength > 0 ? Math.min(meta.contentLength - 1, 360_447) : 360_447;
   const res = await net.fetch(meta.audioUrl, {
     headers: {
-      'User-Agent': ANDROID_UA,
+      'User-Agent': meta.userAgent,
       Range: `bytes=0-${sliceEnd}`,
     },
   });
   if (!res.ok) {
-    // Retry once after invalidating cached signed URL in case it expired
     metaCache.delete(videoId);
     const freshMeta = await resolveFastKaraokeAudio(videoId);
     const retryEnd =
       freshMeta.contentLength > 0 ? Math.min(freshMeta.contentLength - 1, 360_447) : 360_447;
     const retryRes = await net.fetch(freshMeta.audioUrl, {
       headers: {
-        'User-Agent': ANDROID_UA,
+        'User-Agent': freshMeta.userAgent,
         Range: `bytes=0-${retryEnd}`,
       },
     });
@@ -190,11 +294,6 @@ function cacheAudioBuffer(videoId: string, buffer: Buffer, mimeType: string): vo
   });
 }
 
-/**
- * Local loopback streaming server inside Electron main process.
- * Serves HTTP 206/200 directly from the bounded 350 KB in-memory M4A buffer
- * so Chromium's open-ended `Range: bytes=0-` NEVER hits YouTube with a 403!
- */
 export async function ensureLocalAudioPreviewServer(): Promise<number> {
   if (previewServer && previewServerPort > 0) return previewServerPort;
 
@@ -248,8 +347,8 @@ export async function ensureLocalAudioPreviewServer(): Promise<number> {
         });
         res.end(buffer);
       } catch (err) {
-        res.writeHead(502, { 'Content-Type': 'text/plain' });
-        res.end(err instanceof Error ? err.message : 'Preview stream error');
+        res.writeHead(502, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+        res.end(err instanceof Error ? err.message : 'Preview unavailable');
       }
     });
 
@@ -260,7 +359,7 @@ export async function ensureLocalAudioPreviewServer(): Promise<number> {
         previewServerPort = addr.port;
         resolve(previewServerPort);
       } else {
-        reject(new Error('Could not bind local audio preview server'));
+        reject(new Error('Could not bind local audio preview port'));
       }
     });
   });
@@ -271,16 +370,9 @@ export async function getLocalProxyKaraokeAudioUrl(youtubeUrl: string): Promise<
   title: string;
   durationSec: number;
 }> {
-  const videoId = extractVideoId(youtubeUrl);
-  if (!videoId) {
-    throw new Error('Invalid YouTube URL');
-  }
-  // Pre-fetch the 350 KB bounded M4A buffer right now so <audio> playback starts in 0ms!
-  const [port, meta] = await Promise.all([
-    ensureLocalAudioPreviewServer(),
-    resolveFastKaraokeAudio(videoId),
-    fetchFastKaraokeAudioBuffer(videoId),
-  ]);
+  const meta = await resolveFastKaraokeAudio(youtubeUrl);
+  await fetchFastKaraokeAudioBuffer(meta.videoId);
+  const port = await ensureLocalAudioPreviewServer();
   return {
     streamUrl: `http://127.0.0.1:${port}/preview?v=${encodeURIComponent(meta.videoId)}&t=${Date.now()}`,
     title: meta.title,
