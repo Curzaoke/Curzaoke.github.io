@@ -1312,36 +1312,6 @@ export const App: React.FC = () => {
     setPendingGraceCall(null);
   };
 
-  const scheduleGraceStageCall = (req: ResolvedRequest, deck: 1 | 2) => {
-    cancelPendingGraceCall();
-    const deckLetter: 'A' | 'B' = deck === 1 ? 'A' : 'B';
-    const graceSec = 6;
-    setPendingGraceCall({
-      reqId: req.id,
-      singerName: req.singerName,
-      deckLetter,
-      secondsLeft: graceSec,
-    });
-    const started = Date.now();
-    const intervalId = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((graceSec * 1000 - (Date.now() - started)) / 1000));
-      setPendingGraceCall((prev) => (prev && prev.reqId === req.id ? { ...prev, secondsLeft: left } : prev));
-    }, 500);
-    const timeoutId = window.setTimeout(async () => {
-      window.clearInterval(intervalId);
-      graceTimerRef.current = null;
-      setPendingGraceCall(null);
-      const slot = deckTrackersRef.current?.[deck];
-      if (!slot || slot.reqId !== req.id || slot.stageCalled) return;
-      slot.stageCalled = true;
-      slot.stageCalledAt = Date.now();
-      autoCalledIdsRef.current.add(req.id);
-      await handleCallSinger(req).catch(() => {});
-      notify(`🎤 Deck ${deckLetter} locked in → Called ${req.singerName} to the stage!`);
-    }, graceSec * 1000);
-    graceTimerRef.current = { timeoutId, intervalId, reqId: req.id, deck };
-  };
-
   const pushBroadcastStageOverlay = async (opts: {
     showQr: boolean;
     bannerText: string;
@@ -1691,26 +1661,23 @@ export const App: React.FC = () => {
               const otherDeckPlaying =
                 otherSlot.isMoving || deckSnapMap[otherNum].isAudible;
               if (otherDeckPlaying && !nextSlot.isMoving) {
-                // Other deck is currently singing -> send "Up Next!" and wait until it finishes!
+                // Other deck is currently singing -> INSTANT "Up Next!" alert (no delay!)
                 if (!nextSlot.upNextSent) {
                   nextSlot.upNextSent = true;
                   await handleNotifyUpNext(matched).catch(() => {});
                 }
                 notify(
-                  `⚡ Deck ${deckLetter} pre-cued → Sent "Up Next!" to ${matched.singerName} (waiting for Deck ${otherLetter} to finish)`
+                  `⚡ Deck ${deckLetter} pre-cued → Sent instant "Up Next!" to ${matched.singerName} (waiting for Deck ${otherLetter} to finish)`
                 );
-              } else if (nextSlot.isMoving) {
-                // Already playing right away -> buzz immediately!
+              } else {
+                // Idle deck OR already playing -> INSTANT Stage Call (no 6-second wait!)
                 nextSlot.stageCalled = true;
                 nextSlot.stageCalledAt = Date.now();
                 autoCalledIdsRef.current.add(matched.id);
                 await handleCallSinger(matched).catch(() => {});
                 notify(
-                  `🎤 Deck ${deckLetter} playing → Auto-called ${matched.singerName} to the stage!`
+                  `🎤 Deck ${deckLetter} loaded → Instantly called ${matched.singerName} to the stage!`
                 );
-              } else {
-                // Loaded onto idle deck (not yet playing) -> 6-second accidental-drag grace window!
-                scheduleGraceStageCall(matched, num);
               }
             }
           }
@@ -1786,7 +1753,7 @@ export const App: React.FC = () => {
     };
 
     pollVdjDecks();
-    const iv = window.setInterval(pollVdjDecks, 2000);
+    const iv = window.setInterval(pollVdjDecks, 750);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
@@ -1920,7 +1887,7 @@ export const App: React.FC = () => {
           <img src="./curzaoke-pick.png" alt="" className="titlebar-crest" />
           <span className="titlebar-title">
             {vdjDockActive ? 'Curzaoke Dock' : 'Curzaoke Collection'}{' '}
-            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.5.0</span>
+            <span style={{ opacity: 0.55, fontSize: '0.72em', fontWeight: 600 }}>v1.6.0</span>
           </span>
           {!vdjDockActive ? (
             <>

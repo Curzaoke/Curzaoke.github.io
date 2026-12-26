@@ -2102,12 +2102,14 @@ export default {
           const seekingDuet = Boolean(body.seekingDuet);
           const duetPreference = normalizeDuetPreference(body.duetPreference);
 
+          const initialStatus = isDj && body.autoApprove ? 'approved' : 'pending';
+
           await env.DB.prepare(
             `INSERT INTO requests
              (id, gig_id, guest_uid, ip_hash, singer_name, song_title, artist, track_id, brand, in_library,
               youtube_url, youtube_title, notes, status, dj_note, seeking_duet, duet_preference,
               duet_partner_name, duet_partner_uid, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, '', '', ?, ?)`
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', '', ?, ?)`
           )
             .bind(
               id,
@@ -2123,6 +2125,7 @@ export default {
               youtubeUrl,
               youtubeTitle,
               notes,
+              initialStatus,
               seekingDuet ? 1 : 0,
               duetPreference,
               now,

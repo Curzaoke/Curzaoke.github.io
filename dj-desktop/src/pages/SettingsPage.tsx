@@ -361,9 +361,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   onChange={(e) => setVdjAutoCallEnabled(e.target.checked)}
                 />
                 <span>
-                  <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Loading a singer&apos;s song
-                  onto Deck A/B waits 6 seconds (accidental-drag protection!), then buzzes their
-                  phone, pre-cues Up Next, marks Done, and auto-detects no-shows.
+                  <strong>Hands-Free Auto-Call from VirtualDJ:</strong> Instantly buzzes a singer&apos;s
+                  phone the moment their song hits Deck A/B, sends instant &ldquo;Up Next!&rdquo;
+                  when pre-cued on the free deck, marks Done, and auto-detects no-shows.
                 </span>
               </label>
 
@@ -846,7 +846,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="muted-xs" style={{ marginTop: 3 }}>
                     {appUpdate?.updateAvailable
                       ? `Version ${appUpdate.latestVersion} is ready to install! (Current: v${appUpdate.currentVersion})`
-                      : `Installed version: v${appUpdate?.currentVersion || '1.5.0'} • Auto-checks GitHub Releases on startup.`}
+                      : `Installed version: v${appUpdate?.currentVersion || '1.6.0'} • Auto-checks GitHub Releases on startup.`}
                   </div>
                 </div>
                 {appUpdate?.updateAvailable ? (
